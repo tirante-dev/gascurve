@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.6.4](https://github.com/tirante-dev/gascurve/compare/v1.6.3...v1.6.4) (2026-11-30)
+
+
+### Dependencies
+
+* bump golang.org/x/crypto from 0.58.0 to 0.59.0 in the go-minor-patch group ([#189](https://github.com/tirante-dev/gascurve/issues/189)) ([92d41a3](https://github.com/tirante-dev/gascurve/commit/92d41a3792f3e8bbabc1d9efacad50fbf21bc8d8))
+* bump peter-evans/create-pull-request from 8.1.2 to 8.1.3 in the actions-minor-patch group ([#193](https://github.com/tirante-dev/gascurve/issues/193)) ([d00115b](https://github.com/tirante-dev/gascurve/commit/d00115bf7f03fc355ebaeef3f8425f3fcd1294d9))
+* **deps-dev:** bump @testing-library/jest-dom from 7.0.1 to 8.0.0 in /web ([#195](https://github.com/tirante-dev/gascurve/issues/195)) ([cffd15d](https://github.com/tirante-dev/gascurve/commit/cffd15da9d85dbd14fbd3b7fc6be88593a8918d0))
+* **deps-dev:** bump @types/react from 19.3.0 to 19.3.3 in /web in the react group ([#198](https://github.com/tirante-dev/gascurve/issues/198)) ([29777d1](https://github.com/tirante-dev/gascurve/commit/29777d175375835b2685f00b079565ae9565ecd7))
+* **deps:** bump the web-minor-patch group in /web with 5 updates ([#194](https://github.com/tirante-dev/gascurve/issues/194)) ([4b72ad0](https://github.com/tirante-dev/gascurve/commit/4b72ad083e44479624358481ca8c3b9857a8296a))
+
 ## [1.6.3](https://github.com/tirante-dev/gascurve/compare/v1.6.2...v1.6.3) (2026-11-12)
 
 
