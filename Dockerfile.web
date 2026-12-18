@@ -3,13 +3,13 @@
 # Base images are pinned by digest; Dependabot (docker ecosystem) bumps them.
 
 # deps: install from the lockfile
-FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS deps
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS deps
 WORKDIR /app
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 
 # builder: Next.js standalone output
-FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS builder
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 WORKDIR /app
 ARG VERSION=0.0.0
 ARG NEXT_PUBLIC_SITE_URL=https://gascurve.com
@@ -34,10 +34,10 @@ ARG TARGETARCH
 RUN if [ "$TARGETARCH" != "$BUILDARCH" ]; then rm -rf .next/standalone/node_modules/@img; fi
 
 # node-base: the target-platform node image, only ever read by COPY
-FROM node:26-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS node-base
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS node-base
 
 # rootfs: assembled on the build platform so the target platform needs no emulation
-FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS rootfs
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS rootfs
 COPY --from=node-base / /rootfs
 # Drop the bundled npm, corepack and yarn: the standalone server only needs
 # node, and npm's own dependency tree is where the rest of the image's CVEs
@@ -48,8 +48,20 @@ COPY --from=node-base / /rootfs
 # happens to hold at build time, so the same commit and the same base digest
 # would produce a different runtime on a later rebuild. OS patches come from
 # bumping the digest-pinned base above, which Dependabot does.
+#
+# Busybox (with /bin/sh and ssl_client) goes too: nothing starts a shell and
+# the chart's probes are httpGet. alpine-baselayout depends on /bin/sh, so it
+# goes with them; its -data half (/etc/passwd and friends) is kept in the world
+# and the directories the server uses are made again. --no-scripts because
+# these are target-platform binaries, so the applet links busybox's own
+# uninstall script would remove are deleted here.
 RUN cd /rootfs \
  && rm -rf usr/local/lib/node_modules usr/local/bin/npm usr/local/bin/npx usr/local/bin/corepack opt/yarn* usr/local/bin/yarn usr/local/bin/yarnpkg \
+ && echo alpine-baselayout-data >> etc/apk/world \
+ && apk --root /rootfs --no-scripts --no-network del alpine-baselayout busybox busybox-binsh ssl_client \
+ && for l in bin/* sbin/* usr/bin/* usr/sbin/*; do if [ -L "$l" ] && [ "$(readlink "$l")" = /bin/busybox ]; then rm "$l"; fi; done \
+ && mkdir -p tmp var/tmp run home proc sys dev \
+ && chmod 1777 tmp var/tmp \
  && echo "nodejs:x:1001:" >> etc/group \
  && echo "nextjs:x:1001:1001:nextjs:/home/nextjs:/sbin/nologin" >> etc/passwd
 
