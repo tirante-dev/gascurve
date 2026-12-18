@@ -221,6 +221,15 @@ func buildLiveIn(ctx context.Context, store db.Store, chainID uint64, now time.T
 	if snap.EthUsd, err = ethUsdFromState(ctx, store, chainID, now, maxAge); err != nil {
 		return nil, err
 	}
+	if raw, ok, err := store.GetState(ctx, chainID, db.StateLiveActivity); err != nil {
+		return nil, err
+	} else if ok {
+		var live model.LiveActivity
+		if err := json.Unmarshal([]byte(raw), &live); err != nil {
+			return nil, fmt.Errorf("decode live activity: %w", err)
+		}
+		snap.Activity, snap.FastFeed = live.Activity, live.FastFeed
+	}
 	if slow != nil && slow.L1 != nil {
 		snap.L1 = &model.L1{}
 		if err := slow.L1.Unmarshal(snap.L1); err != nil {
@@ -738,7 +747,7 @@ func blockPoint(b db.Block) model.BlockPoint {
 		Number: b.Number, TS: uint64(b.TS.Unix()), GasUsed: b.GasUsed, PosterGas: uint64Ptr(b.PosterGas), BaseFee: b.BaseFee.String(),
 		PredictedBaseFee: b.PredictedBaseFee.StringPtr(), Backlogs: b.Backlogs.Uint64s(), ConstraintBips: int64s(b.ConstraintBips),
 		ExponentBips: b.ExponentBips, MinBaseFee: b.MinBaseFee.StringPtr(), Anchored: b.Anchored,
-		ArbOSVersion: uint64Ptr(b.ArbOSVersion),
+		ArbOSVersion: uint64Ptr(b.ArbOSVersion), Activity: model.BlockActivityOf(b.Activity.Record),
 	}
 }
 

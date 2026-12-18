@@ -634,9 +634,24 @@ func (p *Pool) HeadersByNumbers(ctx context.Context, numbers []uint64) ([]Header
 	return call(ctx, p, func(e *Endpoint) ([]Header, error) { return e.HeadersByNumbers(ctx, numbers) })
 }
 
-// PosterGasByNumbers reads receipt-backed poster gas for blocks the caller already holds.
-func (p *Pool) PosterGasByNumbers(ctx context.Context, targets []ReceiptTarget) (map[uint64]uint64, error) {
-	return call(ctx, p, func(e *Endpoint) (map[uint64]uint64, error) { return e.PosterGasByNumbers(ctx, targets) })
+// ReceiptsByNumbers reads receipt facts for blocks the caller already holds.
+func (p *Pool) ReceiptsByNumbers(ctx context.Context, targets []ReceiptTarget) (map[uint64]ReceiptFacts, error) {
+	return call(ctx, p, func(e *Endpoint) (map[uint64]ReceiptFacts, error) { return e.ReceiptsByNumbers(ctx, targets) })
+}
+
+// CollectsTips reports whether the chain charges priority fees.
+func (p *Pool) CollectsTips(ctx context.Context) (bool, error) {
+	return call(ctx, p, func(e *Endpoint) (bool, error) { return e.CollectsTips(ctx) })
+}
+
+// FastFeedRound reads the ticket round in progress.
+func (p *Pool) FastFeedRound(ctx context.Context, contract string) (*FastFeedRound, error) {
+	return call(ctx, p, func(e *Endpoint) (*FastFeedRound, error) { return e.FastFeedRound(ctx, contract) })
+}
+
+// TicketLogs fetches a Fast Feed contract's purchase events over [from, to].
+func (p *Pool) TicketLogs(ctx context.Context, contract string, from, to uint64) ([]Log, error) {
+	return call(ctx, p, func(e *Endpoint) ([]Log, error) { return e.TicketLogs(ctx, contract, from, to) })
 }
 
 func (p *Pool) BlocksWithTxs(ctx context.Context, numbers []uint64) ([]Block, error) {

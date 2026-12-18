@@ -14,6 +14,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"github.com/tirante-dev/gascurve/internal/activity"
 	"github.com/tirante-dev/gascurve/internal/logger"
 )
 
@@ -186,12 +187,20 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(0); err == nil {
 		t.Fatal("Down(0) should fail")
 	}
+	// Rolling back the activity migration drops its table and columns, and the older schema still reads.
+	if err := m.Down(1); err != nil {
+		t.Fatal(err)
+	}
+	var activityObjects int
+	if err := p.DB().QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND (column_name = 'activity' OR table_name = 'fast_feed_purchases')`).Scan(&activityObjects); err != nil || activityObjects != 0 {
+		t.Fatalf("activity columns after down: %d %v", activityObjects, err)
+	}
 	// Rolling back the ArbOS version migration removes only its columns: the version behind a block is
 	// recoverable from the chain, so nothing has to be preserved through the rollback.
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-1 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-2 {
 		t.Fatalf("after arbos-version down: %d %v", v, err)
 	}
 	var arbosColumns int
@@ -203,7 +212,7 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-2 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-3 {
 		t.Fatalf("after prediction-alignment down: %d %v", v, err)
 	}
 	var nullable string
@@ -215,7 +224,7 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-3 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-4 {
 		t.Fatalf("after poster-gas down: %d %v", v, err)
 	}
 	var posterColumns int
@@ -234,7 +243,7 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-4 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-5 {
 		t.Fatalf("after attributed-cost down: %d %v", v, err)
 	}
 	var batchCostColumns int
@@ -244,7 +253,7 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-5 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-6 {
 		t.Fatalf("after missing-ranges down: %d %v", v, err)
 	}
 	if raw, ok, err := p.GetState(ctx, 1, StateHoles); err != nil || !ok || !strings.Contains(raw, `"from": 10`) {
@@ -259,10 +268,10 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	// Stepping back past the owner-action transaction index removes the
 	// column, and the step below that removes the state-sample index. Both
 	// keep the original schema and the sample rows.
-	if err := m.Down(6); err != nil {
+	if err := m.Down(7); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-6 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-7 {
 		t.Fatalf("after down: %d %v", v, err)
 	}
 	var txIndexes int
@@ -272,7 +281,7 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-7 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-8 {
 		t.Fatalf("after index down: %d %v", v, err)
 	}
 	var indexes int
@@ -1115,13 +1124,17 @@ func TestIntegrationPosterGasRepair(t *testing.T) {
 			MinBaseFee: NullWeiFromUint64(10_000_000), PricingVersion: PricingFull, PredictedBaseFee: NullWeiFromUint64(20_000_000),
 		})
 	}
-	// One row already has the value, so it must not come back as work.
+	// One row already has both values, so it must not come back as work, and one lacks only activity.
+	for i := range 4 {
+		blocks[i].Activity = Activity{activity.New()}
+	}
 	blocks[2].PosterGas = sql.NullInt64{Int64: 40, Valid: true}
+	blocks[4].PosterGas = sql.NullInt64{Int64: 40, Valid: true}
 	if err := p.UpsertBlocks(ctx, blocks); err != nil {
 		t.Fatal(err)
 	}
 
-	missing, err := p.BlocksMissingPosterGas(ctx, testChain, 200, 10)
+	missing, err := p.BlocksMissingReceipts(ctx, testChain, 200, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1129,10 +1142,10 @@ func TestIntegrationPosterGasRepair(t *testing.T) {
 		t.Fatalf("missing rows: %v %v", numbersOf(missing), err)
 	}
 	// The cursor bound and the limit both narrow the scan.
-	if from, err := p.BlocksMissingPosterGas(ctx, testChain, 203, 10); err != nil || len(from) != 2 {
+	if from, err := p.BlocksMissingReceipts(ctx, testChain, 203, 10); err != nil || len(from) != 2 {
 		t.Fatalf("from 203: %v %v", numbersOf(from), err)
 	}
-	if capped, err := p.BlocksMissingPosterGas(ctx, testChain, 200, 2); err != nil || len(capped) != 2 {
+	if capped, err := p.BlocksMissingReceipts(ctx, testChain, 200, 2); err != nil || len(capped) != 2 {
 		t.Fatalf("limit 2: %v %v", numbersOf(capped), err)
 	}
 

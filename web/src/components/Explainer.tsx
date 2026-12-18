@@ -17,7 +17,7 @@ export function Explainer({ snapshot }: { snapshot: LiveSnapshot | null }) {
       <h3>Three destinations, one fee</h3>
       <p>
         A transaction pays <code>gasUsed × baseFee</code>. Receipt <code>gasUsedForL1</code> is poster gas paid to the L1 pricer pool. The remaining compute gas is split between the infrastructure
-        floor and network congestion fees. There is no priority fee: bidding more does not move a transaction forward.
+        floor and network congestion fees. A transaction that bids a tip pays it on its compute gas, on top of that, and all of it goes to the network account.
       </p>
 
       <h3>Constraints are backlogs</h3>
@@ -52,10 +52,17 @@ export function Explainer({ snapshot }: { snapshot: LiveSnapshot | null }) {
         </>
       )}
 
-      <h3>No tips, first come first served</h3>
+      <h3>Tips buy position, not a lower fee</h3>
       <p>
-        The sequencer orders transactions as they arrive and does not collect tips. <code>eth_maxPriorityFeePerGas</code> is zero. The only way to pay less is to wait for the backlogs to
-        drain.
+        {snapshot?.activity?.collectTips === false ? (
+          <>The sequencer orders transactions as they arrive and does not collect tips now, so a bid above the base fee is not charged.</>
+        ) : (
+          <>
+            The sequencer runs a priority gas auction: it gathers transactions for a fraction of a second and puts the higher tips first. A tip does not change the base fee or the backlogs, and a
+            transaction without one still gets in. <code>eth_maxPriorityFeePerGas</code> answers zero, so a wallet that asks the node will not bid.
+          </>
+        )}{" "}
+        The only way to pay less is to wait for the backlogs to drain.
       </p>
 
       <h3>The owner can reset the backlogs</h3>

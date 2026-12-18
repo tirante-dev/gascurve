@@ -146,6 +146,17 @@ func wordAddress(data []byte, i int) (string, error) {
 	return "0x" + hex.EncodeToString(w[12:]), nil
 }
 
+func wordBool(data []byte, i int) (bool, error) {
+	v, err := wordUint64(data, i)
+	if err != nil {
+		return false, err
+	}
+	if v > 1 {
+		return false, fmt.Errorf("word %d is not a bool", i)
+	}
+	return v == 1, nil
+}
+
 // dynamicBytes decodes a `bytes` value whose head slot is word 0.
 func dynamicBytes(data []byte) ([]byte, error) {
 	offset, err := wordUint64(data, 0)

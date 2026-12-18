@@ -7,6 +7,8 @@ import (
 	"math"
 	"math/big"
 	"strings"
+
+	"github.com/tirante-dev/gascurve/internal/activity"
 )
 
 const nullJSON = "null"
@@ -29,6 +31,12 @@ type Header struct {
 	// PosterGas is the sum of gasUsedForL1 from the block's receipts. It is
 	// nil only for header-only lookups that do not need fee accounting.
 	PosterGas *uint64
+	// Activity aggregates what the block's transactions did and paid, from the same receipts. Nil when
+	// the receipts lack a field it needs, which is unknown rather than an empty block.
+	Activity *activity.Record
+	// Tickets are the Fast Feed purchase events in the block, from any contract: the caller knows which
+	// one is the chain's.
+	Tickets []TicketPurchase
 	// computeGasBefore holds the cumulative compute gas before each transaction, from the same validated
 	// receipt set as PosterGas, so replay can place owner actions at the right compute-gas boundary.
 	computeGasBefore []uint64
@@ -131,13 +139,19 @@ type rawLog struct {
 }
 
 type rawReceipt struct {
-	BlockHash         string  `json:"blockHash"`
-	BlockNumber       string  `json:"blockNumber"`
-	TxHash            string  `json:"transactionHash"`
-	TxIndex           string  `json:"transactionIndex"`
-	GasUsed           *string `json:"gasUsed"`
-	CumulativeGasUsed *string `json:"cumulativeGasUsed"`
-	GasUsedForL1      *string `json:"gasUsedForL1"`
+	BlockHash         string   `json:"blockHash"`
+	BlockNumber       string   `json:"blockNumber"`
+	TxHash            string   `json:"transactionHash"`
+	TxIndex           string   `json:"transactionIndex"`
+	GasUsed           *string  `json:"gasUsed"`
+	CumulativeGasUsed *string  `json:"cumulativeGasUsed"`
+	GasUsedForL1      *string  `json:"gasUsedForL1"`
+	Type              string   `json:"type"`
+	Status            string   `json:"status"`
+	From              string   `json:"from"`
+	To                string   `json:"to"`
+	EffectiveGasPrice string   `json:"effectiveGasPrice"`
+	Logs              []rawLog `json:"logs"`
 }
 
 func parseHeader(raw json.RawMessage) (*Block, error) {
@@ -222,28 +236,36 @@ func parseLogs(raw json.RawMessage) ([]Log, error) {
 	}
 	out := make([]Log, 0, len(rls))
 	for _, rl := range rls {
-		l := Log{Address: rl.Address, Topics: rl.Topics, TxHash: rl.TxHash}
-		var err error
-		if l.Data, err = DecodeHex(rl.Data); err != nil {
-			return nil, fmt.Errorf("log data: %w", err)
-		}
-		if l.BlockNumber, err = HexUint64(rl.BlockNumber); err != nil {
-			return nil, fmt.Errorf("log blockNumber: %w", err)
-		}
-		if l.LogIndex, err = HexUint64(rl.LogIndex); err != nil {
-			return nil, fmt.Errorf("log logIndex: %w", err)
-		}
-		if l.TxIndex, err = HexUint64(rl.TxIndex); err != nil {
-			return nil, fmt.Errorf("log transactionIndex: %w", err)
-		}
-		if rl.BlockTimestamp != "" {
-			if l.BlockTimestamp, err = HexUint64(rl.BlockTimestamp); err != nil {
-				return nil, fmt.Errorf("log blockTimestamp: %w", err)
-			}
+		l, err := rl.log()
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, l)
 	}
 	return out, nil
+}
+
+func (rl rawLog) log() (Log, error) {
+	l := Log{Address: rl.Address, Topics: rl.Topics, TxHash: rl.TxHash}
+	var err error
+	if l.Data, err = DecodeHex(rl.Data); err != nil {
+		return l, fmt.Errorf("log data: %w", err)
+	}
+	if l.BlockNumber, err = HexUint64(rl.BlockNumber); err != nil {
+		return l, fmt.Errorf("log blockNumber: %w", err)
+	}
+	if l.LogIndex, err = HexUint64(rl.LogIndex); err != nil {
+		return l, fmt.Errorf("log logIndex: %w", err)
+	}
+	if l.TxIndex, err = HexUint64(rl.TxIndex); err != nil {
+		return l, fmt.Errorf("log transactionIndex: %w", err)
+	}
+	if rl.BlockTimestamp != "" {
+		if l.BlockTimestamp, err = HexUint64(rl.BlockTimestamp); err != nil {
+			return l, fmt.Errorf("log blockTimestamp: %w", err)
+		}
+	}
+	return l, nil
 }
 
 func parseReceipt(raw json.RawMessage) (*Receipt, error) {
@@ -281,8 +303,8 @@ func parseReceipt(raw json.RawMessage) (*Receipt, error) {
 // fields. Matching the receipt count, block number and hash keeps a reorg during a batched
 // header/receipt read from joining two different blocks.
 func parsePosterGas(raw json.RawMessage, h Header) (uint64, error) {
-	posterGas, _, err := parseReceiptGas(raw, h)
-	return posterGas, err
+	facts, err := parseReceipts(raw, receiptTarget(h))
+	return facts.PosterGas, err
 }
 
 // ReceiptTarget is the block a receipt set has to belong to and the totals it has to reproduce.
@@ -292,6 +314,8 @@ type ReceiptTarget struct {
 	TxCount  int
 	GasUsed  uint64
 	TxHashes []string
+	// BaseFee is the block's, which the tips are measured above.
+	BaseFee *big.Int
 	// HashesKnown says TxHashes is authoritative. A header read sets it and every receipt is matched to
 	// its own hash. The poster-gas repair validates against a stored row, which has the count but not
 	// the hashes, and leaves it false: block hash, index order and gas totals still have to agree,
@@ -301,98 +325,113 @@ type ReceiptTarget struct {
 
 // receiptTarget describes a header for the receipt validator.
 func receiptTarget(h Header) ReceiptTarget {
-	return ReceiptTarget{Number: h.Number, Hash: h.Hash, TxCount: h.TxCount, GasUsed: h.GasUsed, TxHashes: h.TxHashes, HashesKnown: true}
+	return ReceiptTarget{Number: h.Number, Hash: h.Hash, TxCount: h.TxCount, GasUsed: h.GasUsed, TxHashes: h.TxHashes, BaseFee: h.BaseFee, HashesKnown: true}
 }
 
-// parseReceiptGas also records the cumulative compute gas before each transaction, so owner-action
-// replay does not add poster gas from earlier transactions to the compute pricer.
-func parseReceiptGas(raw json.RawMessage, h Header) (posterGas uint64, computeGasBefore []uint64, err error) {
-	return parseReceipts(raw, receiptTarget(h))
+// ReceiptFacts is what a block's receipts say that its header does not.
+type ReceiptFacts struct {
+	// PosterGas is the sum of the authoritative gasUsedForL1 fields.
+	PosterGas uint64
+	Activity  *activity.Record
+	Tickets   []TicketPurchase
+	// computeGasBefore is the cumulative compute gas before each transaction, so owner-action replay
+	// does not add poster gas from earlier transactions to the compute pricer.
+	computeGasBefore []uint64
 }
 
-// parseReceipts validates a block receipt set against the block it claims to
-// belong to and returns the sum of its authoritative gasUsedForL1 fields.
-func parseReceipts(raw json.RawMessage, t ReceiptTarget) (posterGas uint64, computeGasBefore []uint64, err error) {
+// join attaches the facts to the header whose block they were validated against.
+func (h *Header) join(facts ReceiptFacts) {
+	h.PosterGas = &facts.PosterGas
+	h.Activity, h.Tickets = facts.Activity, facts.Tickets
+	h.computeGasBefore = facts.computeGasBefore
+}
+
+// parseReceipts validates a block receipt set against the block it claims to belong to.
+func parseReceipts(raw json.RawMessage, t ReceiptTarget) (ReceiptFacts, error) {
+	none := ReceiptFacts{}
 	if len(raw) == 0 || string(raw) == nullJSON {
-		return 0, nil, fmt.Errorf("block %d receipts not found", t.Number)
+		return none, fmt.Errorf("block %d receipts not found", t.Number)
 	}
 	var receipts []rawReceipt
 	if err := json.Unmarshal(raw, &receipts); err != nil {
-		return 0, nil, fmt.Errorf("decode block %d receipts: %w", t.Number, err)
+		return none, fmt.Errorf("decode block %d receipts: %w", t.Number, err)
 	}
 	if len(receipts) != t.TxCount {
-		return 0, nil, fmt.Errorf("block %d receipts: got %d, want %d", t.Number, len(receipts), t.TxCount)
+		return none, fmt.Errorf("block %d receipts: got %d, want %d", t.Number, len(receipts), t.TxCount)
 	}
-	computeGasBefore = make([]uint64, len(receipts))
+	computeGasBefore := make([]uint64, len(receipts))
 	var total, totalGas uint64
 	for i, receipt := range receipts {
 		computeGasBefore[i] = totalGas - total
 		if receipt.BlockHash == "" || !strings.EqualFold(receipt.BlockHash, t.Hash) {
-			return 0, nil, fmt.Errorf("block %d receipt %d hash %q does not match %q", t.Number, i, receipt.BlockHash, t.Hash)
+			return none, fmt.Errorf("block %d receipt %d hash %q does not match %q", t.Number, i, receipt.BlockHash, t.Hash)
 		}
 		number, err := HexUint64(receipt.BlockNumber)
 		if err != nil {
-			return 0, nil, fmt.Errorf("block %d receipt %d number: %w", t.Number, i, err)
+			return none, fmt.Errorf("block %d receipt %d number: %w", t.Number, i, err)
 		}
 		if number != t.Number {
-			return 0, nil, fmt.Errorf("block %d receipt %d belongs to block %d", t.Number, i, number)
+			return none, fmt.Errorf("block %d receipt %d belongs to block %d", t.Number, i, number)
 		}
 		if t.HashesKnown {
 			if i >= len(t.TxHashes) {
-				return 0, nil, fmt.Errorf("block %d has no transaction hash for receipt %d", t.Number, i)
+				return none, fmt.Errorf("block %d has no transaction hash for receipt %d", t.Number, i)
 			}
 			if receipt.TxHash == "" || !strings.EqualFold(receipt.TxHash, t.TxHashes[i]) {
-				return 0, nil, fmt.Errorf("block %d receipt %d transaction %q does not match %q", t.Number, i, receipt.TxHash, t.TxHashes[i])
+				return none, fmt.Errorf("block %d receipt %d transaction %q does not match %q", t.Number, i, receipt.TxHash, t.TxHashes[i])
 			}
 		}
 		index, err := HexUint64(receipt.TxIndex)
 		if err != nil {
-			return 0, nil, fmt.Errorf("block %d receipt %d transactionIndex: %w", t.Number, i, err)
+			return none, fmt.Errorf("block %d receipt %d transactionIndex: %w", t.Number, i, err)
 		}
 		if index != uint64(i) {
-			return 0, nil, fmt.Errorf("block %d receipt %d has transaction index %d", t.Number, i, index)
+			return none, fmt.Errorf("block %d receipt %d has transaction index %d", t.Number, i, index)
 		}
 		if receipt.GasUsed == nil || *receipt.GasUsed == "" {
-			return 0, nil, fmt.Errorf("block %d receipt %d has no gasUsed", t.Number, i)
+			return none, fmt.Errorf("block %d receipt %d has no gasUsed", t.Number, i)
 		}
 		gasUsed, err := HexUint64(*receipt.GasUsed)
 		if err != nil {
-			return 0, nil, fmt.Errorf("block %d receipt %d gasUsed: %w", t.Number, i, err)
+			return none, fmt.Errorf("block %d receipt %d gasUsed: %w", t.Number, i, err)
 		}
 		if gasUsed > math.MaxUint64-totalGas {
-			return 0, nil, fmt.Errorf("block %d receipt gas overflows uint64", t.Number)
+			return none, fmt.Errorf("block %d receipt gas overflows uint64", t.Number)
 		}
 		totalGas += gasUsed
 		if receipt.CumulativeGasUsed == nil || *receipt.CumulativeGasUsed == "" {
-			return 0, nil, fmt.Errorf("block %d receipt %d has no cumulativeGasUsed", t.Number, i)
+			return none, fmt.Errorf("block %d receipt %d has no cumulativeGasUsed", t.Number, i)
 		}
 		cumulative, err := HexUint64(*receipt.CumulativeGasUsed)
 		if err != nil {
-			return 0, nil, fmt.Errorf("block %d receipt %d cumulativeGasUsed: %w", t.Number, i, err)
+			return none, fmt.Errorf("block %d receipt %d cumulativeGasUsed: %w", t.Number, i, err)
 		}
 		if cumulative != totalGas {
-			return 0, nil, fmt.Errorf("block %d receipt %d cumulative gas %d, want %d", t.Number, i, cumulative, totalGas)
+			return none, fmt.Errorf("block %d receipt %d cumulative gas %d, want %d", t.Number, i, cumulative, totalGas)
 		}
 		if receipt.GasUsedForL1 == nil || *receipt.GasUsedForL1 == "" {
-			return 0, nil, fmt.Errorf("block %d receipt %d has no gasUsedForL1", t.Number, i)
+			return none, fmt.Errorf("block %d receipt %d has no gasUsedForL1", t.Number, i)
 		}
 		gas, err := HexUint64(*receipt.GasUsedForL1)
 		if err != nil {
-			return 0, nil, fmt.Errorf("block %d receipt %d gasUsedForL1: %w", t.Number, i, err)
+			return none, fmt.Errorf("block %d receipt %d gasUsedForL1: %w", t.Number, i, err)
 		}
 		if gas > gasUsed {
-			return 0, nil, fmt.Errorf("block %d receipt %d poster gas %d exceeds gas used %d", t.Number, i, gas, gasUsed)
+			return none, fmt.Errorf("block %d receipt %d poster gas %d exceeds gas used %d", t.Number, i, gas, gasUsed)
 		}
 		if gas > math.MaxUint64-total {
-			return 0, nil, fmt.Errorf("block %d poster gas overflows uint64", t.Number)
+			return none, fmt.Errorf("block %d poster gas overflows uint64", t.Number)
 		}
 		total += gas
 	}
 	if totalGas != t.GasUsed {
-		return 0, nil, fmt.Errorf("block %d receipt gas %d does not match header gas %d", t.Number, totalGas, t.GasUsed)
+		return none, fmt.Errorf("block %d receipt gas %d does not match header gas %d", t.Number, totalGas, t.GasUsed)
 	}
 	if total > t.GasUsed {
-		return 0, nil, fmt.Errorf("block %d poster gas %d exceeds total gas %d", t.Number, total, t.GasUsed)
+		return none, fmt.Errorf("block %d poster gas %d exceeds total gas %d", t.Number, total, t.GasUsed)
 	}
-	return total, computeGasBefore, nil
+	return ReceiptFacts{
+		PosterGas: total, computeGasBefore: computeGasBefore,
+		Activity: receiptActivity(receipts, t.BaseFee), Tickets: receiptTickets(receipts),
+	}, nil
 }

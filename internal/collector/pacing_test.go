@@ -249,7 +249,7 @@ func TestLoopsRespectEndpointBudget(t *testing.T) {
 	if f.TickInterval() != 250*time.Millisecond {
 		t.Fatalf("the network's tick_interval must win: %v", f.TickInterval())
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	// A jump of 45 blocks makes the catch-up ask for more headers than the
 	// bucket holds at once: the batch is chunked to the burst minus the fast
@@ -272,7 +272,11 @@ func TestLoopsRespectEndpointBudget(t *testing.T) {
 		return err == nil && (c.Done || c.Next > c.SegStart || (c.Top > 0 && c.End < c.Top))
 	}
 	const minSamples = 5
-	deadline := time.Now().Add(20 * time.Second)
+	// The backfill's first step waits on a depth search of about sixteen single header calls, each
+	// queued behind a full-bucket catch-up batch once the opening burst is spent. The first slow pass
+	// also reads the tip setting and the Fast Feed round out of that burst, which leaves the search
+	// two or three more of those two-second turns to wait.
+	deadline := time.Now().Add(30 * time.Second)
 	for (f.Head() < 1045 || !progressed() || chain.sampled() < minSamples) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

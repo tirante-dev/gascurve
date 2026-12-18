@@ -98,7 +98,7 @@ func newAgedFixture(t *testing.T) *agedFixture {
 	if err := f.saveCursor(ctx, pg, &backfillCursor{Done: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := pg.SetState(ctx, 4663, db.StatePosterGasRepair, `{"done":true}`); err != nil {
+	if err := pg.SetState(ctx, 4663, db.StateReceiptRepair, `{"done":true}`); err != nil {
 		t.Fatal(err)
 	}
 	fx.runTo(agedTo + 1 + 2*agedPerHour + 40)

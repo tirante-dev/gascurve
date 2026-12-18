@@ -51,8 +51,10 @@ const (
 	SigGetInfraFeeAccount            = "getInfraFeeAccount()"
 	SigGetParentGasFloorPerToken     = "getParentGasFloorPerToken()"
 	SigArbOSVersion                  = "arbOSVersion()"
+	SigGetCollectTips                = "getCollectTips()"
 
 	SigSetGasPricingConstraints  = "setGasPricingConstraints(uint64[3][])"
+	SigSetCollectTips            = "setCollectTips(bool)"
 	SigSetParentGasFloorPerToken = "setParentGasFloorPerToken(uint64)"
 	SigStartBlock                = "startBlock(uint256,uint64,uint64,uint64)"
 	SigBatchPostingReportV2      = "batchPostingReportV2(uint256,address,uint64,uint64,uint64,uint64,uint256)"

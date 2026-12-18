@@ -152,6 +152,7 @@ func TestPostgresQueries(t *testing.T) {
 		t.Fatalf("PruneBlocks: %d %v", n, err)
 	}
 
+	mock.ExpectQuery("SELECT k.i - 1 AS i, b.activity").WillReturnRows(sqlmock.NewRows([]string{"i", "activity"}))
 	mock.ExpectExec("INSERT INTO buckets").WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := p.FoldBuckets(ctx, []Bucket{{ChainID: 4663, Resolution: "1m", BucketStart: now, Blocks: 1, FeesWei: WeiFromUint64(1), BaseFeeMin: WeiFromUint64(1), BaseFeeAvg: WeiFromUint64(1), BaseFeeMax: WeiFromUint64(1), BacklogsEnd: Uint64Array{1}, BacklogsMax: Uint64Array{1}}}); err != nil {
 		t.Fatal(err)
@@ -160,6 +161,8 @@ func TestPostgresQueries(t *testing.T) {
 	// rows and must not be recomputed from what survived.
 	mock.ExpectQuery("SELECT value FROM collector_state").WithArgs(4663, StatePruneFrontier).WillReturnRows(sqlmock.NewRows([]string{"value"}))
 	mock.ExpectExec("WITH requested AS").WithArgs(4663, "1m", int64(60), sqlmock.AnyArg(), "9223372036854775807").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT k.i - 1 AS i, b.blocks AS want").WillReturnRows(sqlmock.NewRows([]string{"i", "want", "blocks", "activity"}))
+	mock.ExpectExec("UPDATE buckets SET activity").WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := p.RebuildBuckets(ctx, 4663, "1m", []time.Time{now}); err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +178,8 @@ func TestPostgresQueries(t *testing.T) {
 	mock.ExpectQuery("SELECT value FROM collector_state").WithArgs(4663, StatePruneFrontier).
 		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow("not a time"))
 	mock.ExpectExec("WITH requested AS").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT k.i - 1 AS i, b.blocks AS want").WillReturnRows(sqlmock.NewRows([]string{"i", "want", "blocks", "activity"}))
+	mock.ExpectExec("UPDATE buckets SET activity").WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := p.RebuildBuckets(ctx, 4663, "1m", []time.Time{now}); err != nil {
 		t.Fatal(err)
 	}
@@ -319,6 +324,7 @@ func TestPostgresQueries(t *testing.T) {
 	mock.ExpectExec("DELETE FROM owner_actions WHERE chain_id = \\$1 AND block_number > \\$2").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("DELETE FROM constraint_sets WHERE chain_id = \\$1 AND effective_block > \\$2").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("DELETE FROM batch_reports WHERE chain_id = \\$1 AND block_number > \\$2").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("DELETE FROM fast_feed_purchases WHERE chain_id = \\$1 AND block_number > \\$2").WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := p.RewindAfter(ctx, 4663, 5); err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +412,7 @@ func TestPostgresErrors(t *testing.T) {
 		{"GasBetween", true, func() error { _, _, err := p.GasBetween(ctx, 1, now, now); return err }},
 		{"TwoTxBlocks", true, func() error { _, err := p.TwoTxBlocks(ctx, 1, 1, 1); return err }},
 		{"PruneBlocks", false, func() error { _, err := p.PruneBlocks(ctx, 1, now); return err }},
-		{"FoldBuckets", false, func() error { return p.FoldBuckets(ctx, []Bucket{{}}) }},
+		{"FoldBuckets", true, func() error { return p.FoldBuckets(ctx, []Bucket{{}}) }},
 		{"RebuildBuckets", true, func() error { return p.RebuildBuckets(ctx, 1, "1m", []time.Time{now}) }},
 		{"DiscardBucketsBelowFrontier", true, func() error { return p.DiscardBucketsBelowFrontier(ctx, 1, "1m", []time.Time{now}) }},
 		{"BelowFrontier", true, func() error { _, err := p.BelowFrontier(ctx, 1, []time.Time{now}); return err }},
@@ -429,6 +435,12 @@ func TestPostgresErrors(t *testing.T) {
 		{"UpsertBatchReports", false, func() error { return p.UpsertBatchReports(ctx, []BatchReport{{}}) }},
 		{"BatchReports", true, func() error { _, err := p.BatchReports(ctx, 1, now, now); return err }},
 		{"BatchBuckets", true, func() error { _, err := p.BatchBuckets(ctx, 1, now, now, 0); return err }},
+		{"BlockActivity", true, func() error { _, err := p.BlockActivity(ctx, 1, now, now); return err }},
+		{"ActivityBuckets", true, func() error { _, err := p.ActivityBuckets(ctx, 1, "1m", now, now); return err }},
+		{"SetActivity", false, func() error { return p.SetActivity(ctx, 1, []Block{{}}) }},
+		{"PruneMinuteActivity", false, func() error { _, err := p.PruneMinuteActivity(ctx, 1, now); return err }},
+		{"InsertTicketPurchases", false, func() error { return p.InsertTicketPurchases(ctx, []TicketPurchase{{}}) }},
+		{"TicketTotals", true, func() error { _, err := p.TicketTotals(ctx, 1, 1, now); return err }},
 		{"GetState", true, func() error { _, _, err := p.GetState(ctx, 1, "k"); return err }},
 		{"SetState", false, func() error { return p.SetState(ctx, 1, "k", "v") }},
 		{"DeleteState", false, func() error { return p.DeleteState(ctx, 1, "k") }},
@@ -475,11 +487,14 @@ func TestPostgresSetBasedRoundTrips(t *testing.T) {
 
 	mock.ExpectBegin()
 	mock.ExpectExec("SELECT pg_advisory_xact_lock").WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO blocks .*\\$1700").WillReturnResult(sqlmock.NewResult(0, rows))
-	mock.ExpectExec("INSERT INTO buckets .*\\$2300").WillReturnResult(sqlmock.NewResult(0, rows))
+	mock.ExpectExec("INSERT INTO blocks .*\\$1800").WillReturnResult(sqlmock.NewResult(0, rows))
+	mock.ExpectQuery("SELECT k.i - 1 AS i, b.activity").WillReturnRows(sqlmock.NewRows([]string{"i", "activity"}))
+	mock.ExpectExec("INSERT INTO buckets .*\\$2600").WillReturnResult(sqlmock.NewResult(0, rows))
 	// The rebuild reads the prune frontier once, then writes once.
 	mock.ExpectQuery("SELECT value FROM collector_state").WithArgs(4663, StatePruneFrontier).WillReturnRows(sqlmock.NewRows([]string{"value"}))
 	mock.ExpectExec("WITH requested AS .*unnest\\(\\$4::TIMESTAMPTZ\\[\\]\\)").WillReturnResult(sqlmock.NewResult(0, rows))
+	mock.ExpectQuery("SELECT k.i - 1 AS i, b.blocks AS want").WillReturnRows(sqlmock.NewRows([]string{"i", "want", "blocks", "activity"}))
+	mock.ExpectExec("UPDATE buckets SET activity").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	if err := p.WithChainTx(ctx, 4663, func(s Store) error {
 		if err := s.UpsertBlocks(ctx, blocks); err != nil {
@@ -509,7 +524,9 @@ func TestPostgresDuplicateConflictKeys(t *testing.T) {
 
 	bucket := Bucket{ChainID: 4663, Resolution: Resolution1m, BucketStart: now, Blocks: 1,
 		FeesWei: WeiFromUint64(1), BaseFeeMin: WeiFromUint64(1), BaseFeeAvg: WeiFromUint64(1), BaseFeeMax: WeiFromUint64(1)}
+	mock.ExpectQuery("SELECT k.i - 1 AS i, b.activity").WillReturnRows(sqlmock.NewRows([]string{"i", "activity"}))
 	mock.ExpectExec("INSERT INTO buckets").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT k.i - 1 AS i, b.activity").WillReturnRows(sqlmock.NewRows([]string{"i", "activity"}))
 	mock.ExpectExec("INSERT INTO buckets").WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := p.FoldBuckets(ctx, []Bucket{bucket, bucket}); err != nil {
 		t.Fatal(err)

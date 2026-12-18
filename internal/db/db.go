@@ -72,12 +72,17 @@ const (
 	// back, and a rebuild has to know what was actually deleted rather than
 	// what the current setting would delete.
 	StatePruneFrontier = "prune_frontier"
-	// StatePosterGasRepair is the poster-gas repair's cursor
+	// StateReceiptRepair is the receipt repair's cursor
 	// ({"next":n,"done":bool}): the next block it will examine among the rows
-	// stored before receipts were read, and whether it has run out of work.
-	// Blocks written from that change on always carry poster gas, so the pass
-	// finishes once and stays finished.
-	StatePosterGasRepair = "poster_gas_repair"
+	// stored before receipts were aggregated, and whether it has run out of
+	// work. Blocks written since always carry them, so the pass finishes once
+	// and stays finished. The key replaced poster_gas_repair when activity was
+	// added, which is what makes a finished pass run again for it.
+	StateReceiptRepair = "receipt_repair"
+	// StateFastFeedCursor is the last block scanned for ticket purchases.
+	StateFastFeedCursor = "fast_feed_cursor"
+	// StateLiveActivity is the activity and ticket sale of the last tick, as model.LiveActivity.
+	StateLiveActivity = "live_activity"
 )
 
 // Open connects to Postgres and applies pool limits.

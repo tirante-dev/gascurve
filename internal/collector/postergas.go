@@ -1,10 +1,9 @@
-// Receipt-backed poster gas arrived after the collector had been storing blocks, and a bucket with
-// one source block lacking it has no poster gas, no compute-gas rate and no fee split. Nothing
-// repairs that on its own: retention never drops a bucket and no loop revisits a finished one. This
-// pass reads eth_getBlockReceipts for the rows that lack the value (one call per block, the stored
-// row already carrying what the receipts are checked against), writes it, and rebuilds the buckets
-// over them, which is what recomputes the aggregates. The region below the live-start boundary is
-// the backfill's and is rebuilt through history_epoch instead. Design notes are in docs/ARCHITECTURE.md.
+// Poster gas and activity both arrived after the collector had been storing blocks, and a bucket with
+// one source block lacking either has none of it. Nothing repairs that on its own: retention never
+// drops a bucket and no loop revisits a finished one. This pass reads eth_getBlockReceipts for the
+// rows that lack one (one call per block, the stored row already carrying what the receipts are
+// checked against), writes both, and rebuilds the buckets over them. The region below the live-start
+// boundary is the backfill's, rebuilt through history_epoch instead. See docs/ARCHITECTURE.md.
 
 package collector
 
@@ -19,10 +18,10 @@ import (
 	"github.com/tirante-dev/gascurve/internal/nitro"
 )
 
-// RepairStatus is the outcome of one poster-gas repair step.
+// RepairStatus is the outcome of one receipt repair step.
 type RepairStatus int
 
-// Poster-gas repair step outcomes.
+// Receipt repair step outcomes.
 const (
 	// RepairProgressed means one batch was examined: read and written, or
 	// passed over because it was too old to rebuild.
@@ -35,9 +34,9 @@ const (
 	RepairNone
 )
 
-// posterGasCursor is the durable progress of the repair. Every block written since receipts were
-// introduced carries poster gas, so Done is reached once and stays true.
-type posterGasCursor struct {
+// repairCursor is the durable progress of the repair. Every block written since receipts were
+// aggregated carries both, so Done is reached once and stays true.
+type repairCursor struct {
 	Next uint64 `json:"next"`
 	Done bool   `json:"done"`
 	// Skipped are blocks a sweep gave up on. The cursor only moves forward, so without them a block
@@ -47,35 +46,35 @@ type posterGasCursor struct {
 	Sweeps int `json:"sweeps,omitempty"`
 }
 
-// loadPosterGasCursor reads the checkpoint. An unreadable one starts the pass over: every write is
+// loadRepairCursor reads the checkpoint. An unreadable one starts the pass over: every write is
 // guarded on the row still lacking the value, so repeating work is harmless.
-func (f *Follower) loadPosterGasCursor(ctx context.Context) (*posterGasCursor, error) {
-	return f.loadPosterGasCursorFrom(ctx, f.store)
+func (f *Follower) loadRepairCursor(ctx context.Context) (*repairCursor, error) {
+	return f.loadRepairCursorFrom(ctx, f.store)
 }
 
-// loadPosterGasCursorFrom reads the cursor through s, for a caller inside a chain transaction.
-func (f *Follower) loadPosterGasCursorFrom(ctx context.Context, s db.Store) (*posterGasCursor, error) {
-	raw, ok, err := s.GetState(ctx, f.chainID, db.StatePosterGasRepair)
+// loadRepairCursorFrom reads the cursor through s, for a caller inside a chain transaction.
+func (f *Follower) loadRepairCursorFrom(ctx context.Context, s db.Store) (*repairCursor, error) {
+	raw, ok, err := s.GetState(ctx, f.chainID, db.StateReceiptRepair)
 	if err != nil {
 		return nil, err
 	}
-	c := &posterGasCursor{}
+	c := &repairCursor{}
 	if !ok {
 		return c, nil
 	}
 	if err := json.Unmarshal([]byte(raw), c); err != nil {
-		f.log.Warn("unreadable poster gas repair cursor, starting the pass again", "value", raw, "err", err.Error())
-		return &posterGasCursor{}, nil
+		f.log.Warn("unreadable receipt repair cursor, starting the pass again", "value", raw, "err", err.Error())
+		return &repairCursor{}, nil
 	}
 	return c, nil
 }
 
-func (f *Follower) savePosterGasCursor(ctx context.Context, s db.Store, c *posterGasCursor) error {
+func (f *Follower) saveRepairCursor(ctx context.Context, s db.Store, c *repairCursor) error {
 	b, err := json.Marshal(c)
 	if err != nil {
 		return err
 	}
-	return s.SetState(ctx, f.chainID, db.StatePosterGasRepair, string(b))
+	return s.SetState(ctx, f.chainID, db.StateReceiptRepair, string(b))
 }
 
 // maxRepairAttempts is how often a single block is read before the pass moves past it. The error can
@@ -107,12 +106,12 @@ func (f *Follower) repairBatchFor(narrowed int) int {
 	return max(n, 1)
 }
 
-// RepairStep fills in poster gas for one batch. A step discarded by a rewind is not an error: the
+// RepairStep fills in what the receipts say for one batch. A step discarded by a rewind is not an error: the
 // cursor is unmoved and the next step reads the canonical rows.
 func (f *Follower) RepairStep(ctx context.Context) (RepairStatus, error) {
 	status, err := f.repairStep(ctx)
 	if errors.Is(err, errStaleGeneration) {
-		f.log.Warn("poster gas repair step discarded after a rewind", "err", err.Error())
+		f.log.Warn("receipt repair step discarded after a rewind", "err", err.Error())
 		return RepairIdle, nil
 	}
 	return status, err
@@ -128,7 +127,7 @@ func (f *Follower) repairStep(ctx context.Context) (RepairStatus, error) {
 	if err != nil {
 		return RepairIdle, err
 	}
-	c, err := f.loadPosterGasCursor(ctx)
+	c, err := f.loadRepairCursor(ctx)
 	if err != nil {
 		return RepairIdle, err
 	}
@@ -146,9 +145,9 @@ func (f *Follower) repairStep(ctx context.Context) (RepairStatus, error) {
 	if f.repairMustWait() {
 		return RepairIdle, nil
 	}
-	rows, err := f.store.BlocksMissingPosterGas(ctx, f.chainID, c.Next, f.repairBatchFor(narrowed))
+	rows, err := f.store.BlocksMissingReceipts(ctx, f.chainID, c.Next, f.repairBatchFor(narrowed))
 	if err != nil {
-		return RepairIdle, fmt.Errorf("blocks missing poster gas from %d: %w", c.Next, err)
+		return RepairIdle, fmt.Errorf("blocks missing receipts from %d: %w", c.Next, err)
 	}
 	if len(rows) == 0 {
 		return f.repairSwept(ctx, c)
@@ -175,7 +174,7 @@ func (f *Follower) repairStep(ctx context.Context) (RepairStatus, error) {
 		case b.TS.UTC().Truncate(finest).Before(frontier):
 			stale++
 		default:
-			targets = append(targets, nitro.ReceiptTarget{Number: b.Number, Hash: b.Hash, TxCount: b.TxCount, GasUsed: b.GasUsed})
+			targets = append(targets, nitro.ReceiptTarget{Number: b.Number, Hash: b.Hash, TxCount: b.TxCount, GasUsed: b.GasUsed, BaseFee: b.BaseFee.BigInt()})
 			repairable = append(repairable, b)
 		}
 	}
@@ -187,42 +186,50 @@ func (f *Follower) repairStep(ctx context.Context) (RepairStatus, error) {
 	}
 	if len(targets) == 0 {
 		c.Next = next
-		return RepairProgressed, f.savePosterGasCursor(ctx, f.store, c)
+		return RepairProgressed, f.saveRepairCursor(ctx, f.store, c)
 	}
 
-	gas, err := f.rpc.PosterGasByNumbers(ctx, targets)
+	facts, err := f.rpc.ReceiptsByNumbers(ctx, targets)
 	if err != nil {
 		return f.repairFailed(ctx, c, targets, err)
 	}
 	f.widenRepair()
+	gas := make(map[uint64]uint64, len(facts))
+	for i, b := range repairable {
+		gas[b.Number] = facts[b.Number].PosterGas
+		repairable[i].Activity = db.Activity{Record: facts[b.Number].Activity}
+	}
 	c.Next = next
 	if err := f.withGeneration(ctx, gen, func(s db.Store) error {
 		if err := s.SetPosterGas(ctx, f.chainID, gas); err != nil {
 			return err
 		}
+		if err := s.SetActivity(ctx, f.chainID, repairable); err != nil {
+			return err
+		}
 		for _, res := range db.ResolutionOrder {
 			// Every resolution is asked for; the store drops the windows it must not touch.
 			if err := s.RebuildBuckets(ctx, f.chainID, res, db.BucketStarts(repairable, res)); err != nil {
-				return fmt.Errorf("poster gas %s buckets: %w", res, err)
+				return fmt.Errorf("repaired %s buckets: %w", res, err)
 			}
 		}
-		return f.savePosterGasCursor(ctx, s, c)
+		return f.saveRepairCursor(ctx, s, c)
 	}); err != nil {
 		return RepairIdle, err
 	}
-	f.log.Info("repaired poster gas", "blocks", len(gas), "from", repairable[0].Number, "to", repairable[len(repairable)-1].Number)
+	f.log.Info("repaired blocks from receipts", "blocks", len(facts), "from", repairable[0].Number, "to", repairable[len(repairable)-1].Number)
 	return RepairProgressed, nil
 }
 
 // repairFailed narrows the batch and retries; a lone block is retried maxRepairAttempts times before
 // the pass moves past it, so an outage cannot walk the forward-only cursor through a range.
-func (f *Follower) repairFailed(ctx context.Context, c *posterGasCursor, targets []nitro.ReceiptTarget, cause error) (RepairStatus, error) {
+func (f *Follower) repairFailed(ctx context.Context, c *repairCursor, targets []nitro.ReceiptTarget, cause error) (RepairStatus, error) {
 	first, last := targets[0].Number, targets[len(targets)-1].Number
 	if len(targets) > 1 {
 		f.mu.Lock()
 		f.repairNarrow = len(targets) / 2
 		f.mu.Unlock()
-		return RepairIdle, fmt.Errorf("poster gas receipts %d..%d: %w", first, last, cause)
+		return RepairIdle, fmt.Errorf("receipts %d..%d: %w", first, last, cause)
 	}
 	f.mu.Lock()
 	if f.repairBlock != first {
@@ -232,34 +239,34 @@ func (f *Follower) repairFailed(ctx context.Context, c *posterGasCursor, targets
 	attempts := f.repairAttempts
 	f.mu.Unlock()
 	if attempts < maxRepairAttempts {
-		return RepairIdle, fmt.Errorf("poster gas receipts for block %d, attempt %d of %d: %w", first, attempts, maxRepairAttempts, cause)
+		return RepairIdle, fmt.Errorf("receipts for block %d, attempt %d of %d: %w", first, attempts, maxRepairAttempts, cause)
 	}
 	f.log.Warn("passing over a block after repeated failures, it is swept again before the pass ends", "block", first, "attempts", attempts, "err", cause.Error())
 	c.Next = first + 1
 	if len(c.Skipped) < maxRepairSkipped {
 		c.Skipped = append(c.Skipped, first)
 	}
-	return RepairProgressed, f.savePosterGasCursor(ctx, f.store, c)
+	return RepairProgressed, f.saveRepairCursor(ctx, f.store, c)
 }
 
 // repairSwept answers a sweep that found nothing left: blocks it gave up on are swept again, up to
 // maxRepairSweeps, since the cause was as likely an endpoint's bad few minutes as the block.
-func (f *Follower) repairSwept(ctx context.Context, c *posterGasCursor) (RepairStatus, error) {
+func (f *Follower) repairSwept(ctx context.Context, c *repairCursor) (RepairStatus, error) {
 	if len(c.Skipped) == 0 {
 		c.Done = true
-		f.log.Info("poster gas repair finished", "through", c.Next, "sweeps", c.Sweeps+1)
-		return RepairNone, f.savePosterGasCursor(ctx, f.store, c)
+		f.log.Info("receipt repair finished", "through", c.Next, "sweeps", c.Sweeps+1)
+		return RepairNone, f.saveRepairCursor(ctx, f.store, c)
 	}
 	if c.Sweeps+1 >= maxRepairSweeps {
 		c.Done = true
-		f.log.Warn("poster gas repair finished with blocks it could not read", "blocks", len(c.Skipped), "first", c.Skipped[0], "sweeps", c.Sweeps+1)
-		return RepairNone, f.savePosterGasCursor(ctx, f.store, c)
+		f.log.Warn("receipt repair finished with blocks it could not read", "blocks", len(c.Skipped), "first", c.Skipped[0], "sweeps", c.Sweeps+1)
+		return RepairNone, f.saveRepairCursor(ctx, f.store, c)
 	}
 	from := slices.Min(c.Skipped)
-	f.log.Info("sweeping the blocks the poster gas repair passed over", "blocks", len(c.Skipped), "from", from, "sweep", c.Sweeps+2)
+	f.log.Info("sweeping the blocks the receipt repair passed over", "blocks", len(c.Skipped), "from", from, "sweep", c.Sweeps+2)
 	c.Next, c.Skipped, c.Sweeps = from, nil, c.Sweeps+1
 	f.widenRepair()
-	return RepairProgressed, f.savePosterGasCursor(ctx, f.store, c)
+	return RepairProgressed, f.saveRepairCursor(ctx, f.store, c)
 }
 
 // widenRepair drops the narrowing and the per-block attempt count a failure

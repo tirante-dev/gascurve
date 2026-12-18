@@ -199,5 +199,5 @@ export function FeeGauge({ baseFeeGwei, floorGwei, multiplier, exponent }: { bas
 
 const BASE_FEE_NOTE = [
   "the price of one unit of gas right now, in gwei",
-  "a gwei is a billionth of an ETH; every transaction pays this much per unit of gas it uses, and there are no tips",
+  "a gwei is a billionth of an ETH; every transaction pays this much per unit of gas it uses, plus whatever tip it bids on top",
 ] as const;

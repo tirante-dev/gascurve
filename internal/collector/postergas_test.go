@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tirante-dev/gascurve/internal/activity"
 	"github.com/tirante-dev/gascurve/internal/config"
 	"github.com/tirante-dev/gascurve/internal/db"
 	"github.com/tirante-dev/gascurve/internal/db/dbtest"
@@ -70,12 +71,12 @@ func posterGasOf(t *testing.T, store *dbtest.MemStore, number uint64) sql.NullIn
 // saveCursor2 marks the poster-gas repair finished, so a test of the backfill's pin is not confounded
 // by the repair's own pin.
 func (f *Follower) saveCursor2(ctx context.Context, store *dbtest.MemStore) error {
-	return f.savePosterGasCursor(ctx, store, &posterGasCursor{Done: true})
+	return f.saveRepairCursor(ctx, store, &repairCursor{Done: true})
 }
 
-func repairCursor(t *testing.T, f *Follower) *posterGasCursor {
+func storedRepairCursor(t *testing.T, f *Follower) *repairCursor {
 	t.Helper()
-	c, err := f.loadPosterGasCursor(context.Background())
+	c, err := f.loadRepairCursor(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +101,7 @@ func TestRepairStepWritesPosterGasAndRebuildsBuckets(t *testing.T) {
 			t.Fatalf("block %d poster gas %+v, want %d", n, got, 1_000+n)
 		}
 	}
-	if c := repairCursor(t, f); c.Next != 910 || c.Done {
+	if c := storedRepairCursor(t, f); c.Next != 910 || c.Done {
 		t.Fatalf("cursor %+v, want next 910 and not done", c)
 	}
 	// The point of the pass: the bucket over the repaired rows now carries
@@ -133,7 +134,7 @@ func TestRepairStepFinishesAndStaysFinished(t *testing.T) {
 	if status, err := f.RepairStep(ctx); err != nil || status != RepairNone {
 		t.Fatalf("second step: %v %v", status, err)
 	}
-	if c := repairCursor(t, f); !c.Done {
+	if c := storedRepairCursor(t, f); !c.Done {
 		t.Fatalf("cursor %+v, want done", c)
 	}
 	before := len(rpc.posterGasCalls)
@@ -224,7 +225,7 @@ func TestRepairStepRetriesOneBlockBeforeGivingUpOnIt(t *testing.T) {
 	f.mu.Lock()
 	f.repairNarrow = 1
 	f.mu.Unlock()
-	rpc.errs["PosterGasByNumbers"] = errors.New("endpoint unreachable")
+	rpc.errs["ReceiptsByNumbers"] = errors.New("endpoint unreachable")
 
 	// Every attempt but the last leaves the cursor where it was.
 	for attempt := 1; attempt < maxRepairAttempts; attempt++ {
@@ -232,14 +233,14 @@ func TestRepairStepRetriesOneBlockBeforeGivingUpOnIt(t *testing.T) {
 		if status != RepairIdle || err == nil {
 			t.Fatalf("attempt %d: %v %v", attempt, status, err)
 		}
-		if c := repairCursor(t, f); c.Next != 0 {
+		if c := storedRepairCursor(t, f); c.Next != 0 {
 			t.Fatalf("attempt %d moved the cursor to %d", attempt, c.Next)
 		}
 	}
 	if status, err := f.RepairStep(ctx); err != nil || status != RepairProgressed {
 		t.Fatalf("final attempt: %v %v", status, err)
 	}
-	if c := repairCursor(t, f); c.Next != 901 {
+	if c := storedRepairCursor(t, f); c.Next != 901 {
 		t.Fatalf("cursor %+v, want it past the block it gave up on", c)
 	}
 	// A block it gives up on does not carry its count into the next one.
@@ -287,7 +288,7 @@ func TestRepairStepYieldsToACatchingUpFastLoop(t *testing.T) {
 	if len(rpc.posterGasCalls) != 0 {
 		t.Fatalf("read receipts while the fast loop was catching up: %v", rpc.posterGasCalls)
 	}
-	if c := repairCursor(t, f); c.Next != 0 {
+	if c := storedRepairCursor(t, f); c.Next != 0 {
 		t.Fatalf("cursor moved to %d while yielding", c.Next)
 	}
 }
@@ -298,7 +299,7 @@ func TestRepairStepNarrowsThenStepsOverABlockThatWillNotVerify(t *testing.T) {
 	store := dbtest.New()
 	seedBlocksWithoutPosterGas(t, rpc, store, 900, 907)
 	f := repairFollower(t, rpc, store)
-	rpc.errs["PosterGasByNumbers"] = errors.New("receipts unavailable")
+	rpc.errs["ReceiptsByNumbers"] = errors.New("receipts unavailable")
 
 	// Every read fails, so the batch halves each step until one block is
 	// left, which is then retried maxRepairAttempts times and stepped over.
@@ -318,7 +319,7 @@ func TestRepairStepNarrowsThenStepsOverABlockThatWillNotVerify(t *testing.T) {
 	if len(sizes) < 2 || sizes[0] <= sizes[len(sizes)-1] {
 		t.Fatalf("batch did not narrow: %v", sizes)
 	}
-	if c := repairCursor(t, f); c.Next != 901 {
+	if c := storedRepairCursor(t, f); c.Next != 901 {
 		t.Fatalf("cursor %+v, want it stepped past the one block that failed", c)
 	}
 	if got := posterGasOf(t, store, 900); got.Valid {
@@ -356,7 +357,7 @@ func TestRepairStepRestartsOnAnUnreadableCursor(t *testing.T) {
 	store := dbtest.New()
 	seedBlocksWithoutPosterGas(t, rpc, store, 900, 902)
 	f := repairFollower(t, rpc, store)
-	if err := store.SetState(ctx, 4663, db.StatePosterGasRepair, "not json"); err != nil {
+	if err := store.SetState(ctx, 4663, db.StateReceiptRepair, "not json"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -370,13 +371,14 @@ func TestRepairStepRestartsOnAnUnreadableCursor(t *testing.T) {
 	}
 }
 
-func TestRepairStepLeavesRowsThatAlreadyHavePosterGas(t *testing.T) {
+func TestRepairStepLeavesRowsThatAreComplete(t *testing.T) {
 	ctx := context.Background()
 	rpc := newFakeRPC(1000)
 	rpc.posterGas = func(uint64) uint64 { return 500 }
 	store := dbtest.New()
 	rows := seedBlocksWithoutPosterGas(t, rpc, store, 900, 903)
 	rows[1].PosterGas = sql.NullInt64{Int64: 42, Valid: true}
+	rows[1].Activity = db.Activity{Record: activity.New()}
 	if err := store.UpsertBlocks(ctx, rows[1:2]); err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +393,7 @@ func TestRepairStepLeavesRowsThatAlreadyHavePosterGas(t *testing.T) {
 	for _, batch := range rpc.posterGasCalls {
 		for _, n := range batch {
 			if n == 901 {
-				t.Fatal("read receipts for a block that already had poster gas")
+				t.Fatal("read receipts for a block that lacked nothing")
 			}
 		}
 	}
@@ -543,7 +545,7 @@ func TestRepairSweepsTheBlocksItPassedOver(t *testing.T) {
 	f.mu.Lock()
 	f.repairNarrow = 1
 	f.mu.Unlock()
-	rpc.errs["PosterGasByNumbers"] = errors.New("endpoint unreachable")
+	rpc.errs["ReceiptsByNumbers"] = errors.New("endpoint unreachable")
 
 	// Give up on block 900 after its attempts, and record it.
 	for range maxRepairAttempts {
@@ -551,14 +553,14 @@ func TestRepairSweepsTheBlocksItPassedOver(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c := repairCursor(t, f)
+	c := storedRepairCursor(t, f)
 	if len(c.Skipped) != 1 || c.Skipped[0] != 900 || c.Done {
 		t.Fatalf("cursor %+v, want block 900 recorded and not done", c)
 	}
 
 	// The endpoint comes back. Reaching the end of the range starts a sweep
 	// of what was passed over rather than calling the pass finished.
-	delete(rpc.errs, "PosterGasByNumbers")
+	delete(rpc.errs, "ReceiptsByNumbers")
 	for range 8 {
 		status, err := f.RepairStep(ctx)
 		if err != nil {
@@ -571,7 +573,7 @@ func TestRepairSweepsTheBlocksItPassedOver(t *testing.T) {
 	if got := posterGasOf(t, store, 900); !got.Valid {
 		t.Fatal("a block the pass swept again was still not repaired")
 	}
-	if c := repairCursor(t, f); !c.Done || len(c.Skipped) != 0 {
+	if c := storedRepairCursor(t, f); !c.Done || len(c.Skipped) != 0 {
 		t.Fatalf("cursor %+v, want done with nothing left over", c)
 	}
 }
@@ -586,7 +588,7 @@ func TestRepairStopsSweepingAfterMaxSweeps(t *testing.T) {
 	f.mu.Lock()
 	f.repairNarrow = 1
 	f.mu.Unlock()
-	rpc.errs["PosterGasByNumbers"] = errors.New("receipts will never verify")
+	rpc.errs["ReceiptsByNumbers"] = errors.New("receipts will never verify")
 
 	for range 200 {
 		status, err := f.RepairStep(ctx)
@@ -594,7 +596,7 @@ func TestRepairStopsSweepingAfterMaxSweeps(t *testing.T) {
 			break
 		}
 	}
-	c := repairCursor(t, f)
+	c := storedRepairCursor(t, f)
 	if !c.Done {
 		t.Fatalf("cursor %+v, want the pass to have ended", c)
 	}
@@ -893,19 +895,19 @@ func TestPosterGasCursorRoundTrips(t *testing.T) {
 	ctx := context.Background()
 	store := dbtest.New()
 	f := repairFollower(t, newFakeRPC(1000), store)
-	want := &posterGasCursor{Next: 4242, Done: true}
-	if err := f.savePosterGasCursor(ctx, store, want); err != nil {
+	want := &repairCursor{Next: 4242, Done: true}
+	if err := f.saveRepairCursor(ctx, store, want); err != nil {
 		t.Fatal(err)
 	}
-	got := repairCursor(t, f)
+	got := storedRepairCursor(t, f)
 	if got.Next != want.Next || got.Done != want.Done {
 		t.Fatalf("cursor %+v, want %+v", got, want)
 	}
-	raw, ok, err := store.GetState(ctx, 4663, db.StatePosterGasRepair)
+	raw, ok, err := store.GetState(ctx, 4663, db.StateReceiptRepair)
 	if err != nil || !ok {
 		t.Fatalf("state: %v %v", ok, err)
 	}
-	var decoded posterGasCursor
+	var decoded repairCursor
 	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
 		t.Fatalf("stored cursor is not json: %v", err)
 	}
@@ -1047,7 +1049,7 @@ func TestSeedIgnoresTheRepairPinButPruneHonorsIt(t *testing.T) {
 	if err := f.saveCursor(ctx, store, &backfillCursor{Done: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.savePosterGasCursor(ctx, store, &posterGasCursor{Next: 28_500}); err != nil {
+	if err := f.saveRepairCursor(ctx, store, &repairCursor{Next: 28_500}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.ensureInit(ctx); err != nil {
@@ -1204,7 +1206,7 @@ func TestSeedLeavesARecordedFrontierAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Mid-repair, with the frontier where the pinned prune left it: the boundary.
-	if err := f.savePosterGasCursor(ctx, store, &posterGasCursor{Next: 28_500}); err != nil {
+	if err := f.saveRepairCursor(ctx, store, &repairCursor{Next: 28_500}); err != nil {
 		t.Fatal(err)
 	}
 	boundary := time.Unix(int64(tsFor(28_500)), 0).UTC().Truncate(time.Hour)

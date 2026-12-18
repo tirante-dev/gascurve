@@ -7,6 +7,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"github.com/tirante-dev/gascurve/internal/activity"
 	"github.com/tirante-dev/gascurve/internal/pricer"
 )
 
@@ -37,7 +38,7 @@ func NewBucketBuilder(chainID uint64, resolution string, start time.Time) *Bucke
 		BaseFeeMin: NewWei(nil), BaseFeeAvg: NewWei(nil), BaseFeeMax: NewWei(nil), BaseFeeSum: NewNullWei(nil),
 		MinBaseFee: NewNullWei(nil), FloorFeesWei: NewNullWei(nil), SurplusFeesWei: NewNullWei(nil),
 		BacklogsEnd: Uint64Array{}, BacklogsMax: Uint64Array{}, ConstraintBipsEnd: pq.Int64Array{},
-		PricingVersion: PricingFull,
+		PricingVersion: PricingFull, Activity: Activity{activity.New()},
 	}}
 }
 
@@ -106,6 +107,11 @@ func (a *BucketBuilder) Add(blk Block, setID sql.NullInt64) {
 		a.b.ReplayErrorBips = e
 	}
 	a.b.ArbOSVersionMin, a.b.ArbOSVersionMax = extendArbOSRange(a.b, blk.ArbOSVersion, a.b.Blocks == 1)
+	if a.b.Activity.Record != nil && blk.Activity.Record != nil {
+		a.b.Activity.Merge(blk.Activity.Record)
+	} else {
+		a.b.Activity = Activity{}
+	}
 }
 
 // extendArbOSRange widens a bucket's ArbOS bounds with one block's version. A block that recorded none
@@ -133,6 +139,9 @@ func (a *BucketBuilder) Bucket() Bucket {
 	if a.b.PricingVersion == PricingUnknown {
 		a.b.MinBaseFee, a.b.FloorFeesWei, a.b.SurplusFeesWei = NullWei{}, NullWei{}, NullWei{}
 		a.b.ConstraintBipsEnd = nil
+	}
+	if a.b.Activity.Record != nil {
+		a.b.Activity.Trim(bucketContracts)
 	}
 	return a.b
 }
@@ -262,6 +271,11 @@ func MergeBuckets(old, b Bucket) Bucket {
 	merged.BacklogsMax = mx
 	merged.ReplayErrorBips = max(old.ReplayErrorBips, b.ReplayErrorBips)
 	merged.ArbOSVersionMin, merged.ArbOSVersionMax = mergeArbOSRange(old, b)
+	if old.Blocks == 0 {
+		merged.Activity = MergeActivity(b.Activity)
+	} else {
+		merged.Activity = MergeActivity(old.Activity, b.Activity)
+	}
 	return merged
 }
 

@@ -37,12 +37,15 @@ type RPC interface {
 	PricingSampleAt(ctx context.Context, number uint64) (*nitro.Sample, error)
 	HeadersByNumbers(ctx context.Context, numbers []uint64) ([]nitro.Header, error)
 	HeaderByNumber(ctx context.Context, number uint64) (*nitro.Header, error)
-	PosterGasByNumbers(ctx context.Context, targets []nitro.ReceiptTarget) (map[uint64]uint64, error)
+	ReceiptsByNumbers(ctx context.Context, targets []nitro.ReceiptTarget) (map[uint64]nitro.ReceiptFacts, error)
 	BlocksWithTxs(ctx context.Context, numbers []uint64) ([]nitro.Block, error)
 	TransactionReceipts(ctx context.Context, hashes []string) ([]nitro.Receipt, error)
 	OwnerActsLogs(ctx context.Context, from, to uint64) ([]nitro.Log, error)
 	L1SampleAt(ctx context.Context, number uint64) (*nitro.L1Sample, error)
 	FeeAccounts(ctx context.Context) (*nitro.FeeAccounts, error)
+	CollectsTips(ctx context.Context) (bool, error)
+	FastFeedRound(ctx context.Context, contract string) (*nitro.FastFeedRound, error)
+	TicketLogs(ctx context.Context, contract string, from, to uint64) ([]nitro.Log, error)
 	ArbOSVersion(ctx context.Context) (uint64, error)
 	BlockNumber(ctx context.Context) (uint64, error)
 	ChainID(ctx context.Context) (uint64, error)
@@ -202,6 +205,8 @@ type Follower struct {
 	// ownerScanDeferrals is the same count for the owner-action log scan, which runs on the slow loop
 	// rather than the history loop but competes for the same endpoint.
 	ownerScanDeferrals atomic.Uint64
+	// ticketScanDeferrals is the same count for the Fast Feed purchase scan.
+	ticketScanDeferrals atomic.Uint64
 
 	mu          sync.Mutex
 	initialized bool
@@ -235,6 +240,10 @@ type Follower struct {
 	l1              *model.L1
 	batchCostAnchor *batchCostAnchor
 	accounts        *model.Accounts
+	// collectTips and fastFeed are the slow loop's last reads of the priority fee setting and the
+	// ticket round, nil and empty until it has read them.
+	collectTips *bool
+	fastFeed    fastFeedState
 	// ethUsdPrice is the last quote the slow loop obtained, published in a
 	// tick only while it is younger than cfg.EthUsdMaxAge.
 	ethUsdPrice *prices.Price

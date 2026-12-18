@@ -102,7 +102,64 @@ export type LiveSnapshot = {
   replayFidelity?: ReplayFidelity;
   /** Null when the collector has no price. A price older than ten minutes is stale and the UI falls back to ETH. */
   ethUsd: EthUsd | null;
+  /** Null before the first tick that aggregated receipts. Absent only during a rolling api upgrade. */
+  activity?: Activity | null;
+  /** Null on a chain without Fast Feed and until its round has been read. Absent only during a rolling api upgrade. */
+  fastFeed?: FastFeed | null;
 };
+
+/** The 60 s up to the head block, and the last hour of minute buckets. Either is null while a block behind it has no aggregated receipts. */
+export type Activity = {
+  /** Whether the chain charges priority fees now; null until the collector has read it. */
+  collectTips: boolean | null;
+  minute: ActivityWindow | null;
+  hour: ActivityWindow | null;
+  /** When the data behind `hour` starts, later than an hour ago on a collector that has just started. */
+  hourSince: string | null;
+  /** The hour's leaders by tips. */
+  topContracts: ContractActivity[];
+};
+
+export type ActivityWindow = {
+  txs: number;
+  failed: number;
+  tipped: number;
+  tippedFailed: number;
+  creates: number;
+  /** Distinct wallets, estimated above 256. */
+  senders: number;
+  tippers: number;
+  /** Everything paid, tips included. */
+  feesWei: string;
+  tipsWei: string;
+  failedTipsWei: string;
+  swapTipsWei: string;
+  /** Over tipping transactions, wei per gas; null when none tipped. */
+  tipPrice: { p25: string; p50: string; p75: string; p90: string; p99: string; max: string } | null;
+  medianTipWei: string | null;
+  medianFeeWei: string | null;
+};
+
+/** `address` is null for the contract creations taken together. */
+export type ContractActivity = { address: string | null; txs: number; tipped: number; gasUsed: number; tipsWei: string };
+
+/** The sequencer feed's ticket sale. Amounts are in the smallest unit of `token`. */
+export type FastFeed = {
+  contract: string;
+  token: string;
+  decimals: number;
+  round: number;
+  roundEndAt: string;
+  roundSeconds: number;
+  price: string;
+  roundSold: number;
+  roundTarget: number;
+  roundMax: number;
+  /** Null until the purchase history has been read up to the head. */
+  totals: { tickets: number; buyers: number; revenue: string; dayRevenue: string } | null;
+};
+
+export type BlockActivity = { txs: number; failed: number; tipped: number; tipsWei: string; /** Highest tip, wei per gas. */ tipMax: string };
 
 export type BlockPoint = {
   number: number;
@@ -129,6 +186,8 @@ export type BlockPoint = {
   anchored: boolean;
   /** ArbOS version that produced the block, from its header. Null for history stored before it was recorded. */
   arbosVersion?: number | null;
+  /** Null when the block's receipts were not aggregated. Absent only during a rolling api upgrade. */
+  activity?: BlockActivity | null;
 };
 
 export type SeriesPoint = {

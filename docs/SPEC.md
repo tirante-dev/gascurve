@@ -8,7 +8,7 @@ Everything in the "Verified facts" sections below was measured live against `htt
 
 ## 1. Goals
 
-- Explain the mechanics: why fees can sit at the floor for weeks and then ratchet up for 11 days straight, why there are no tips, where the fees go.
+- Explain the mechanics: why fees can sit at the floor for weeks and then ratchet up for 11 days straight, what a tip buys, where the fees go.
 - Show the mechanics: live decomposition of the base fee into its per-constraint contributions, backlogs draining and filling in real time, and the same series over 1h / 24h / 30d / all-time.
 - Real-time first: the page updates every block-ish (~1 s) without a reload, driven by the viewer's browser polling the public RPC directly.
 - Zero-cost infra: public RPC only, static hosting, one tiny collector for history.
@@ -32,7 +32,8 @@ Non-goals: wallet integration, per-transaction fee estimation UI, anything needi
 | Pricing model in use | **Single-gas multi-constraint** (`getGasPricingConstraints` non-empty; `getMultiGasPricingConstraints` empty) | precompile |
 | Live constraints | `[60 M gas/s, 15 s]` and `[40 M gas/s, 86 400 s]` | `getGasPricingConstraints` |
 | Legacy params (dormant) | speed limit 7 M, inertia 102, tolerance 10, `getGasBacklog()` = 0 | precompile |
-| Tips | `getCollectTips()` = false; `eth_maxPriorityFeePerGas` = 0; FCFS sequencer | precompile, docs |
+| Tips | `getCollectTips()` = true since block 140,470,121 (2026-12-17 17:08:04 UTC), false before it; `eth_maxPriorityFeePerGas` = 0 either way; see 3.1.1 | precompile, OwnerActs |
+| Fast Feed | ticket contract `0x4f3de96f…1655`, sold in WETH, one-hour rounds, target 25 and at most 200 tickets a round | contract calls, `TicketsPurchased` logs |
 | L1 price per unit | ~0.0024 gwei (`getL1BaseFeeEstimate` = 2,369,608 wei); receipt `gasUsedForL1` remains the authoritative poster-gas charge | precompile, receipt |
 | Fee accounts | infra (floor part): `0x5a2B80a9…9BE7` (402 ETH); network (congestion part): `0xbC5C3a7A…F067` (10,706 ETH); L1 reward: `0x8F516B99…82ea`; batch posters: sequencer alias + `0xDaa52608…87F4` | `ArbOwnerPublic`, `ArbAggregator`, `eth_getBalance` |
 | Chain owner | `0x2A153c6A…5C09` (single owner) | `getAllChainOwners` |
@@ -60,9 +61,22 @@ Budget derived from this: **≤ 5 calls/s sustained per IP, ≤ 100 calls per HT
 
 ### 3.1 Three-destination fee
 
-`fee = gasUsed × baseFee` remains the total a user pays. Nitro records poster gas as receipt `gasUsedForL1` and computes `computeGas = gasUsed - posterGas`. Infrastructure receives `computeGas × min(baseFee, minBaseFee)`, the network account receives `computeGas × (baseFee - min(baseFee, minBaseFee))`, and the L1 pricer funds pool receives `posterGas × baseFee`. The three destinations sum exactly to the total. No priority fee is collected; higher bids don't reorder anything.
+`fee = gasUsed × baseFee` remains the total a user pays. Nitro records poster gas as receipt `gasUsedForL1` and computes `computeGas = gasUsed - posterGas`. Infrastructure receives `computeGas × min(baseFee, minBaseFee)`, the network account receives `computeGas × (baseFee - min(baseFee, minBaseFee))`, and the L1 pricer funds pool receives `posterGas × baseFee`. The three destinations sum exactly to the total.
 
 Source of truth: Nitro `arbos/tx_processor.go`, where `FillReceiptInfo` records `posterGas` as `GasUsedForL1` and `EndTxHook` performs the three transfers. Robinhood block 1,000,000 is a nonzero vector: `gasUsed=422716`, `posterGas=767`, `baseFee=20036000`, and `minBaseFee=20000000`. It yields `computeGas=421949`, total `8469537776000` wei, infrastructure `8438980000000` wei, network `15190164000` wei, and L1 poster `15367612000` wei.
+
+#### 3.1.1 Priority fees (the priority gas auction)
+
+A chain owner turns tips on with `ArbOwner.setCollectTips(true)` (selector `0xa858dbe2`). From then on a transaction also pays `computeGas × (effectiveGasPrice - baseFee)`, all of it to the network account. The tip is charged on compute gas only and does not feed the pricer. A legacy transaction pays its whole `gasPrice`, so anything above the base fee is a tip there too. While tips are off, the receipt's `effectiveGasPrice` equals the base fee.
+
+| Chain | Tips on since | Block |
+|---|---|---|
+| Robinhood Chain | 2026-12-17 17:08:04 UTC | 140,470,121 |
+| Robinhood Testnet | 2026-12-14 | 165,209,439 |
+| Arbitrum One | 2026-09-23 17:20:03 UTC | 508,190,474 |
+| Arbitrum Sepolia | 2026-09-18 | 310,279,549 |
+
+The sequencer gathers transactions for a fraction of a second and orders each such round by tip; a block can hold more than one round. Robinhood blocks with more than one transaction were tip-sorted in all 28 sampled; Arbitrum One blocks were not, because one block spans several rounds. The waiting transactions are private, so a losing bid is never visible: every figure describes transactions that landed.
 
 ### 3.2 Multi-constraint pricer (the core)
 
@@ -138,7 +152,7 @@ Page use: a "poster fees vs. ArbOS-attributed batch-posting cost" panel, batch c
    - Cost of a 21 k-gas transfer and of a ~150 k-gas swap in ETH and USD (USD optional; needs an external price feed → make it a toggle, off by default).
    - "Where the fee goes" mini stacked bar (floor vs. congestion).
 2. **The pricer, live**: one card per constraint: target, window, backlog (gas and "seconds of target"), `x_i`, and a fill-gauge that visibly drains at `T_i`/s between polls (client-side interpolation, corrected on each poll). Sum → `x` → `P4(x)` → base fee, drawn as an equation with live numbers.
-3. **Explainer**: the formula, the Taylor-vs-exp plot, the "burst vs. sustained" animation (two synthetic demand profiles replayed through the simulator in §6), no-tips/FCFS note.
+3. **Explainer**: the formula, the Taylor-vs-exp plot, the "burst vs. sustained" animation (two synthetic demand profiles replayed through the simulator in §6), what a tip buys.
 4. **History**: tab bar `1h · 24h · 30d · All` above a linked chart group:
    - base fee (log scale), with floor line;
    - stacked per-constraint contribution to `x`;

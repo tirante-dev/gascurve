@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tirante-dev/gascurve/internal/activity"
 	"github.com/tirante-dev/gascurve/internal/config"
 	"github.com/tirante-dev/gascurve/internal/db"
 	"github.com/tirante-dev/gascurve/internal/logger"
@@ -65,6 +66,12 @@ type fakeRPC struct {
 	constraintsAt func(uint64) []nitro.Constraint
 	txCount       func(uint64) int
 	posterGas     func(uint64) uint64
+	// activity is what every block's receipts aggregate to, and tickets the Fast Feed events by block.
+	activity    func(uint64) *activity.Record
+	tickets     map[uint64][]nitro.TicketPurchase
+	ticketLogs  []nitro.Log
+	collectTips bool
+	round       *nitro.FastFeedRound
 	// parentOverride replaces the parent hash a header reports, so a test
 	// can break the links a fetched range has to satisfy without moving
 	// the blocks themselves onto a fork.
@@ -77,7 +84,7 @@ type fakeRPC struct {
 	sampledAt   time.Time
 	// spacing, when set, is the seconds between blocks instead of one every tenth of a second.
 	spacing uint64
-	// posterGasCalls records the block numbers of each PosterGasByNumbers
+	// posterGasCalls records the block numbers of each ReceiptsByNumbers
 	// batch, so a test can see how the repair sized and narrowed its reads.
 	posterGasCalls [][]uint64
 }
@@ -108,6 +115,8 @@ func newFakeRPC(head uint64) *fakeRPC {
 		classes:    map[string]nitro.Class{},
 		txCount:    func(uint64) int { return 3 },
 		posterGas:  func(uint64) uint64 { return 0 },
+		activity:   func(uint64) *activity.Record { return activity.New() },
+		round:      &nitro.FastFeedRound{Number: 7, Price: big.NewInt(700), End: 1_700_003_600, Duration: 3600, Sold: 1, Target: 25, Max: 200},
 		sampledAt:  baseTime,
 	}
 }
@@ -182,7 +191,7 @@ func (f *fakeRPC) header(n uint64) nitro.Header {
 	}
 	posterGas := f.posterGas(n)
 	return nitro.Header{Number: n, Hash: f.hashFor(n), ParentHash: parent, Timestamp: f.tsOf(n), GasUsed: gasFor(n), BaseFee: feeFor(n), L1BlockNumber: 50,
-		ArbOSVersion: f.arbosOf(n), ArbOSVersionKnown: true, TxCount: f.txCount(n), TxHashes: []string{"0x1", "0x2", "0x3"}[:f.txCount(n)], PosterGas: &posterGas}
+		ArbOSVersion: f.arbosOf(n), ArbOSVersionKnown: true, TxCount: f.txCount(n), TxHashes: []string{"0x1", "0x2", "0x3"}[:f.txCount(n)], PosterGas: &posterGas, Activity: f.activity(n), Tickets: f.tickets[n]}
 }
 
 // arbosOf is the version in force at a block: the upgrade's version from arbosFrom on.
@@ -300,19 +309,19 @@ func (f *fakeRPC) HeadersByNumbers(ctx context.Context, numbers []uint64) ([]nit
 	return out, nil
 }
 
-// PosterGasByNumbers answers the repair pass the way an endpoint does: the
+// ReceiptsByNumbers answers the repair pass the way an endpoint does: the
 // poster gas the fake chain reports for each block, checked against the
 // target's own gas total so a test that scripts an impossible value sees the
 // same rejection the real validator gives.
-func (f *fakeRPC) PosterGasByNumbers(ctx context.Context, targets []nitro.ReceiptTarget) (map[uint64]uint64, error) {
-	f.note(ctx, "PosterGasByNumbers")
-	if err := f.fail("PosterGasByNumbers"); err != nil {
+func (f *fakeRPC) ReceiptsByNumbers(ctx context.Context, targets []nitro.ReceiptTarget) (map[uint64]nitro.ReceiptFacts, error) {
+	f.note(ctx, "ReceiptsByNumbers")
+	if err := f.fail("ReceiptsByNumbers"); err != nil {
 		return nil, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	numbers := make([]uint64, 0, len(targets))
-	out := make(map[uint64]uint64, len(targets))
+	out := make(map[uint64]nitro.ReceiptFacts, len(targets))
 	for _, t := range targets {
 		numbers = append(numbers, t.Number)
 		if t.Number > f.head {
@@ -322,9 +331,34 @@ func (f *fakeRPC) PosterGasByNumbers(ctx context.Context, targets []nitro.Receip
 		if gas > t.GasUsed {
 			return nil, fmt.Errorf("block %d poster gas %d exceeds total gas %d", t.Number, gas, t.GasUsed)
 		}
-		out[t.Number] = gas
+		out[t.Number] = nitro.ReceiptFacts{PosterGas: gas, Activity: f.activity(t.Number)}
 	}
 	f.posterGasCalls = append(f.posterGasCalls, numbers)
+	return out, nil
+}
+
+func (f *fakeRPC) CollectsTips(context.Context) (bool, error) {
+	err := f.fail("CollectsTips")
+	return f.collectTips, err
+}
+
+func (f *fakeRPC) FastFeedRound(context.Context, string) (*nitro.FastFeedRound, error) {
+	if err := f.fail("FastFeedRound"); err != nil {
+		return nil, err
+	}
+	return f.round, nil
+}
+
+func (f *fakeRPC) TicketLogs(_ context.Context, _ string, from, to uint64) ([]nitro.Log, error) {
+	if err := f.fail("TicketLogs"); err != nil {
+		return nil, err
+	}
+	var out []nitro.Log
+	for _, l := range f.ticketLogs {
+		if l.BlockNumber >= from && l.BlockNumber <= to {
+			out = append(out, l)
+		}
+	}
 	return out, nil
 }
 
