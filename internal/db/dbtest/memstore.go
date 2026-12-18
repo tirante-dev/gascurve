@@ -24,6 +24,9 @@ import (
 // serialize their chain transactions the way the advisory lock does.
 type MemStore struct {
 	mu sync.Mutex
+	// setSizes memoizes setSize by the constraints' JSON: setIDAtLocked runs for every block a
+	// rebuild touches, and parsing each set every time dominated the history tests under -race.
+	setSizes map[string]int
 	// chainMu serializes WithChainTx per chain; chainLocks guards the map.
 	chainLocks sync.Mutex
 	chainMu    map[uint64]*sync.Mutex
@@ -566,7 +569,7 @@ func (m *MemStore) setIDAtLocked(chainID, number uint64, backlogs int) sql.NullI
 	var out sql.NullInt64
 	var bestBlock uint64
 	for _, cs := range m.SetRows {
-		if cs.ChainID != chainID || cs.EffectiveBlock > number || setSize(cs) != backlogs {
+		if cs.ChainID != chainID || cs.EffectiveBlock > number || m.setSizeLocked(cs) != backlogs {
 			continue
 		}
 		if !out.Valid || cs.EffectiveBlock > bestBlock || (cs.EffectiveBlock == bestBlock && cs.ID > out.Int64) {
@@ -626,6 +629,19 @@ func (m *MemStore) RebuildBuckets(_ context.Context, chainID uint64, resolution 
 }
 
 // setSize is the number of constraints in a set document, -1 when it cannot be read.
+func (m *MemStore) setSizeLocked(cs db.ConstraintSet) int {
+	key := string(cs.Constraints)
+	if n, ok := m.setSizes[key]; ok {
+		return n
+	}
+	if m.setSizes == nil {
+		m.setSizes = map[string]int{}
+	}
+	n := setSize(cs)
+	m.setSizes[key] = n
+	return n
+}
+
 func setSize(cs db.ConstraintSet) int {
 	var entries []json.RawMessage
 	if err := cs.Constraints.Unmarshal(&entries); err != nil {
