@@ -128,7 +128,7 @@ describe("LiveHero", () => {
     expect(reservedWidth(screen.getByText("0.00000839"))).toBe("10ch");
     expect(screen.getByText("0.0000600")).toBeInTheDocument();
     expect(screen.getByText(/4.02 Mgas in block 55,812,345/)).toBeInTheDocument();
-    expect(screen.getByText("WebSocket")).not.toHaveAttribute("role");
+    expect(screen.getByText("WebSocket connected")).not.toHaveAttribute("role");
   });
   it("does not relabel total throughput as compute throughput against an old api", () => {
     render(<LiveHeroView network="robinhood" snapshot={{ ...snapshot, computeGasPerSecond: undefined }} values={null} blocks={[]} nowMs={Date.parse(snapshot.sampledAt)} status="open" />);
@@ -195,6 +195,19 @@ describe("LiveHero", () => {
     expect(within(gauge).getByText(/above the displayed logarithmic scale/)).toBeInTheDocument();
     // The floor and x moved into the readout with the figure they qualify.
     expect(within(gauge).getByText(/floor 0.02 gwei/)).toHaveTextContent("floor 0.02 gwei · x 3.2425");
+    // A negative multiplier is a broken sample: no figure is quoted and the needle rests on the floor unlit.
+    rerender(<LiveHeroView network="robinhood" snapshot={snapshot} values={at(-1)} blocks={[]} nowMs={Date.parse(snapshot.sampledAt)} status="open" />);
+    expect(within(gauge).getByTestId("fee-gauge-multiplier")).toHaveTextContent(/^unavailable/);
+    expect(within(gauge).queryByText(/-1\.00/)).toBeNull();
+    expect(within(gauge).queryByText("over floor")).toBeNull();
+    expect(position(gauge)).toBe("0.0000");
+    expect(pressure(gauge)).toBeNull();
+    rerender(<LiveHeroView network="robinhood" snapshot={snapshot} values={at(Number.NaN)} blocks={[]} nowMs={Date.parse(snapshot.sampledAt)} status="open" />);
+    expect(within(gauge).getByTestId("fee-gauge-multiplier")).toHaveTextContent(/^unavailable/);
+    // Past 2^53 bips the browser no longer holds the api's digits, so the readout says off scale, as the card does.
+    rerender(<LiveHeroView network="robinhood" snapshot={snapshot} values={at(9_223_372_036_854_775_807 / 10_000)} blocks={[]} nowMs={Date.parse(snapshot.sampledAt)} status="open" />);
+    expect(within(gauge).getByTestId("fee-gauge-multiplier")).toHaveTextContent(/^off scale/);
+    expect(position(gauge)).toBe("1.0000");
   });
   it("keeps the lagging-collector pill set as a readout, like the stats beside it", () => {
     const stale = { ...snapshot, sampledAt: new Date(Date.parse(snapshot.sampledAt) - 120_000).toISOString() };
@@ -597,6 +610,12 @@ describe("LiveHero", () => {
 });
 
 describe("ConstraintCards", () => {
+  it("shows no cards and no motion note for a sample whose model the api could not identify", () => {
+    render(<ConstraintCardsView network="robinhood" snapshot={{ ...snapshot, model: "unknown", constraints: [] }} values={null} blocks={[]} />);
+    expect(screen.getByText(/has not identified the pricing model for this sample/)).toBeInTheDocument();
+    expect(screen.queryByText(/Figures ease toward each sample/)).toBeNull();
+    expect(screen.queryAllByRole("meter")).toHaveLength(0);
+  });
   it("renders one card per constraint with its share of x, the sample standing in before any frame", () => {
     render(<ConstraintCardsView network="robinhood" snapshot={snapshot} values={null} blocks={[]} />);
     expect(screen.getByText("Constraint 1")).toBeInTheDocument();
@@ -971,7 +990,7 @@ describe("StatusPill", () => {
 
   it("can show transport state without duplicating a live-region announcement", () => {
     render(<StatusPill status="open" announce={false} />);
-    expect(screen.getByText("WebSocket")).not.toHaveAttribute("role");
-    expect(screen.getByText("WebSocket")).not.toHaveAttribute("aria-live");
+    expect(screen.getByText("WebSocket connected")).not.toHaveAttribute("role");
+    expect(screen.getByText("WebSocket connected")).not.toHaveAttribute("aria-live");
   });
 });

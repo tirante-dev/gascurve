@@ -95,8 +95,8 @@ describe("WhyNow", () => {
     expect(screen.getByText(/pressure is draining/)).toHaveTextContent("Deterministic scenario");
     expect(screen.getByText(/pressure is draining/)).toHaveTextContent("Not a forecast");
     expect(screen.getByText("Data healthy")).toBeInTheDocument();
-    expect(screen.getByText("WebSocket")).toBeInTheDocument();
-    expect(screen.getByText(/source endpoint 1 of 1/)).toBeInTheDocument();
+    expect(screen.getByText("WebSocket connected")).toBeInTheDocument();
+    expect(screen.getByText(/Source endpoint 1 of 1/)).toBeInTheDocument();
     expect(screen.getByText(/24 h history is fully indexed/)).toBeInTheDocument();
   });
 
@@ -135,7 +135,7 @@ describe("WhyNow", () => {
     expect(screen.queryByText(/C2, the 24 h window/)).toBeNull();
     expect(screen.getByText("Building or draining is unavailable without fresh, matched demand.")).toBeInTheDocument();
     expect(screen.getByText("Live data stale")).toBeInTheDocument();
-    expect(screen.getByText(/collector trails observed head/)).toHaveTextContent("12 blocks are not indexed");
+    expect(screen.getByText(/Collector trails observed head/)).toHaveTextContent("12 blocks are not indexed");
     expect(screen.getByText(/bucket has unknown completeness/)).toBeInTheDocument();
   });
 
@@ -161,6 +161,30 @@ describe("WhyNow", () => {
     expect(screen.getByText("No constraint currently contributes backlog pressure.")).toBeInTheDocument();
     rerender(<WhyNow snapshot={{ ...snapshot, constraints: [{ ...snapshot.constraints[0], exponentBips: Number.NaN }] }} series={series} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
     expect(screen.getByText("Constraint pressure is unavailable.")).toBeInTheDocument();
+  });
+
+  it("never quotes a negative multiple of the floor", () => {
+    render(<WhyNow snapshot={{ ...snapshot, multiplierBips: -10_000 }} series={series} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText(/Current base fee/)).toHaveTextContent("unavailable the 0.02 gwei floor");
+    expect(screen.queryByText(/-1/)).toBeNull();
+  });
+
+  it("reports a disabled network as disabled, with or without a sample", () => {
+    const disabled: NetworkStatus = { ...status, enabled: false, status: "disabled" };
+    const { rerender } = render(<WhyNow snapshot={null} series={null} seriesLoading={false} liveStatus="connecting" networkStatus={disabled} now={NOW * 1000} />);
+    expect(screen.getByText("Collection disabled")).toBeInTheDocument();
+    expect(screen.queryByText("No live sample")).toBeNull();
+    expect(screen.getByText(/Collection is disabled for this network\./)).toBeInTheDocument();
+    rerender(<WhyNow snapshot={snapshot} series={series} seriesLoading={false} liveStatus="open" networkStatus={disabled} now={NOW * 1000} />);
+    expect(screen.getByText("Collection disabled")).toBeInTheDocument();
+    expect(screen.queryByText("Live sample current")).toBeNull();
+    expect(screen.queryByText(/report no degradation/)).toBeNull();
+  });
+
+  it("attributes no pressure source when the pricing model is unknown", () => {
+    render(<WhyNow snapshot={{ ...snapshot, model: "unknown", constraints: [] }} series={series} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText("The pricing model for this sample is unidentified, so no pressure source is attributed.")).toBeInTheDocument();
+    expect(screen.queryByText("Constraint pressure is unavailable.")).toBeNull();
   });
 
   it("states every unavailable answer before the first sample", () => {

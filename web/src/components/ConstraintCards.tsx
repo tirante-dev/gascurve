@@ -272,6 +272,7 @@ function LegacyCard({ legacy, backlog, bips }: { legacy: LegacyParams; backlog: 
 }
 
 const MOTION_NOTE = "Figures ease toward each sample over about 300 ms. Long windows keep draining at their target rate between samples, and x and the shares are recomputed from each frame's backlogs, so the numbers, shares and gauges stay consistent. An owner action that changes the constraints snaps everything: the old figures no longer mean anything under the new definition.";
+const UNKNOWN_MODEL_COPY = "The api has not identified the pricing model for this sample, so no constraint or legacy backlog is shown.";
 const LEGACY_MOTION_NOTE = "Figures ease toward each sample over about 300 ms. The legacy backlog keeps draining at the speed limit between samples, and x is recomputed from that backlog. An owner action that changes a legacy parameter snaps the figures because the old backlog has a different meaning under the new definition.";
 const SAWTOOTH_NOTE = `Windows of ${formatDuration(SHORT_WINDOW_S)} or less are shown as a ${AVERAGE_WINDOW_S} s average: nitro pays a backlog down only when the block timestamp advances, so within one second every block adds gas and the whole second's drain lands at once. The raw sparkline shows that sawtooth.`;
 
@@ -284,7 +285,7 @@ export function ConstraintCards({ network, live }: { network: string; live: Smoo
 /** The cards with everything they show as plain props; until the first frame has eased values the sample stands in. */
 export function ConstraintCardsView({ network, snapshot, values, blocks, places, nowMs = 0, resyncing = false }: { network: string; snapshot: LiveSnapshot | null; values: LiveValues | null; blocks: BlockPoint[]; places?: BlockPlaces; nowMs?: number; resyncing?: boolean }) {
   const samples = useMemo(() => {
-    if (!snapshot || snapshot.model === "legacy") return [];
+    if (!snapshot || snapshot.model !== "constraints") return [];
     return snapshot.constraints.map((c, i) => (isShortWindow(c.window) ? sawtoothSamples(blocks, i, snapshot.block.ts) : null));
   }, [snapshot, blocks]);
   if (!snapshot) return <p className="text-sm text-ink-2">{resyncing ? RESYNC_COPY : WAITING_COPY}</p>;
@@ -298,6 +299,7 @@ export function ConstraintCardsView({ network, snapshot, values, blocks, places,
       </div>
     );
   }
+  if (snapshot.model === "unknown") return <p className="text-sm text-ink-2">{UNKNOWN_MODEL_COPY}</p>;
   const constraints = snapshot.constraints;
   const cols = constraints.length >= 4 ? "lg:grid-cols-3" : "lg:grid-cols-2";
   const anyShort = samples.some((s) => s !== null);
@@ -318,7 +320,7 @@ export function ConstraintCardsView({ network, snapshot, values, blocks, places,
 
 /** The slots of a snapshot's constraint set whose window is short enough to draw a sawtooth for. */
 export function shortWindowIndices(snapshot: LiveSnapshot | null): number[] {
-  if (!snapshot || snapshot.model === "legacy") return [];
+  if (!snapshot || snapshot.model !== "constraints") return [];
   return snapshot.constraints.map((c, i) => (isShortWindow(c.window) ? i : -1)).filter((i) => i >= 0);
 }
 

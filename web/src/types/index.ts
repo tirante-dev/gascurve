@@ -86,7 +86,8 @@ export type LiveSnapshot = {
   minBaseFee: string;
   multiplierBips: number;
   exponentBips: number;
-  model: "constraints" | "legacy";
+  /** `unknown` when the sample has neither legacy parameters nor a constraint set. */
+  model: PricerModel;
   constraints: Constraint[];
   legacy?: LegacyParams;
   prices: Prices;

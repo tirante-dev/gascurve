@@ -201,7 +201,7 @@ export function Bips({ value, align = "end" }: { value: number; align?: NoteAlig
 }
 
 export const STATUS_COPY: Record<LiveStatus, { label: string; detail: string }> = {
-  open: { label: "WebSocket", detail: "Browser transport: WebSocket connected, one update per collector tick" },
+  open: { label: "WebSocket connected", detail: "Browser transport: WebSocket connected, one update per collector tick" },
   connecting: { label: "Connecting transport", detail: "Browser transport: opening the WebSocket" },
   reconnecting: { label: "Reconnecting transport", detail: "Browser transport: WebSocket dropped, retrying with backoff and polling /live every 2 s" },
   polling: { label: "REST fallback", detail: "Browser transport: WebSocket unavailable, polling /live every 2 s while retrying" },

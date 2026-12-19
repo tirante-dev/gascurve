@@ -756,6 +756,15 @@ describe("PricerEquation", () => {
   it("does not price a legacy snapshot whose legacy parameters are missing", () => {
     expect(livePricing({ ...snapshot, model: "legacy", constraints: [], legacy: undefined })).toBeNull();
   });
+
+  it("computes no equation for a sample whose model the api could not identify", () => {
+    const unknown = { ...snapshot, model: "unknown" as const, constraints: [] };
+    expect(livePricing(unknown)).toBeNull();
+    render(<PricerEquation snapshot={unknown} />);
+    expect(screen.getByText("model unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("sum over constraints")).toBeNull();
+    expect(screen.queryByText(/P4\(/)).toBeNull();
+  });
 });
 
 describe("DataFooter", () => {

@@ -79,6 +79,9 @@ export function ModelSummary({ model, snapshot, network, displayName }: { model:
   );
 }
 
+/** A refresh with nothing to refresh, for a request the page has switched off. */
+const NO_REFRESH = () => undefined;
+
 const SECTION_LINKS = [
   ["why-now", "Why now"],
   ["live", "Live"],
@@ -124,7 +127,10 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
   // the same feed from the same hook.
   const { live, smooth, snapshot } = useNetworkLive(name);
   const series = useSeries(name, range);
-  const diagnosisSeries = useSeries(name, "24h");
+  // Why now reads 24 h. When the history shows 24 h too, both use the one state, so a refresh of one is
+  // a refresh of the other; otherwise the separate 24 h series is refreshed beside it below.
+  const ownDiagnosisSeries = useSeries(name, range === "24h" ? null : "24h");
+  const diagnosisSeries = range === "24h" ? series : ownDiagnosisSeries;
   const networks = useApi("networks", useCallback((signal: AbortSignal) => listNetworks({ signal }), []), { refetchMs: 300_000 });
   const apiStatus = useApi("status", useCallback((signal: AbortSignal) => getStatus({ signal }), []), { refetchMs: 60_000 });
   // Owner actions are pushed over the socket as they happen; the REST list is
@@ -140,6 +146,7 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
     refreshOwnerActions();
   }, [live.reorgs, refreshOwnerActions]);
   useRefreshOnOwnerAction(live.ownerActions, series.refresh);
+  useRefreshOnOwnerAction(live.ownerActions, range === "24h" ? NO_REFRESH : ownDiagnosisSeries.refresh);
   const actions = useMemo(() => mergeActions(ownerActions.data, live.ownerActions), [ownerActions.data, live.ownerActions]);
   // Only the socket's actions: the REST list carries every historical change, and the newest of those
   // is not news about this session.

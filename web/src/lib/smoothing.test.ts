@@ -302,6 +302,19 @@ describe("definitions", () => {
     expect(bipsFor(unavailableLegacy, [])).toEqual([]);
     expect(bipsFor(definition, [900_000_000])).toEqual([10_000, 0]);
   });
+
+  it("keeps an unknown model unknown instead of reading it as an empty constraint set", () => {
+    const unknown = { ...snapshot, model: "unknown" as const, constraints: [] };
+    const definition = definitionOf(unknown);
+    expect(definition).toEqual({ model: "unknown" });
+    expect(signatureOf(definition)).toBe("unknown");
+    expect(signatureOf(definition)).not.toBe(signatureOf(definitionOf({ ...snapshot, constraints: [] })));
+    expect(bipsFor(definition, [1])).toEqual([]);
+    const values = targetValues(unknown, [], 0);
+    expect(values.definition).toEqual({ model: "unknown" });
+    expect(values.backlogs).toEqual([]);
+    expect(values.bips).toEqual([]);
+  });
 });
 
 describe("createFrameStore", () => {

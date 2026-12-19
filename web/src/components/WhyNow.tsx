@@ -11,6 +11,8 @@ type HealthLevel = "healthy" | "warning" | "unknown";
 type HistoryAssessment = { level: HealthLevel; label: string; summary: string };
 
 function healthState(snapshot: LiveSnapshot | null, stale: boolean, status: NetworkStatus | null, listener: ListenerStatus | null, history: HistoryAssessment): { level: HealthLevel; label: string } {
+  // Disabled is an explicit operator state, so it outranks whatever the sample looks like.
+  if (status?.status === "disabled") return { level: "warning", label: "Collection disabled" };
   if (!snapshot) return { level: "warning", label: "No live sample" };
   if (stale) return { level: "warning", label: "Live data stale" };
   if (listener?.ready === false || status?.status === "degraded") return { level: "warning", label: "Data degraded" };
@@ -58,6 +60,7 @@ function assessHistory(series: Series | null, loading: boolean): HistoryAssessme
 
 function operationalHealth(status: NetworkStatus | null, listener: ListenerStatus | null): string {
   const parts: string[] = [];
+  if (status?.status === "disabled") parts.push("collection is disabled for this network");
   if (listener?.ready === false) parts.push("the API update listener is unavailable");
   if (status?.degradedReasons.length) parts.push(status.degradedReasons.join("; "));
   if (status?.holes.checkpointError) parts.push("missing-history state is unreadable");
@@ -68,7 +71,16 @@ function operationalHealth(status: NetworkStatus | null, listener: ListenerStatu
     const active = status.endpoints.find((endpoint) => endpoint.index === status.activeEndpoint);
     parts.push(active ? `source endpoint ${active.index + 1} of ${status.endpoints.length}` : "active endpoint state is inconsistent");
   }
-  return parts.length > 0 ? parts.join(". ") + "." : status ? "Collector health checks report no degradation." : "Full collector health is unavailable.";
+  return parts.length > 0 ? sentence(parts.join(". ")) + "." : status ? "Collector health checks report no degradation." : "Full collector health is unavailable.";
+}
+
+function sentence(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The headline multiple, only for a non-negative integer the browser holds exactly. */
+function headlineMultiplier(bips: number): string {
+  return Number.isSafeInteger(bips) && bips >= 0 ? bipsToMultiplier(bips) : "unavailable";
 }
 
 function recentChangeText(percent: number, seconds: number): string {
@@ -134,7 +146,7 @@ export function WhyNow({ snapshot, series, seriesLoading, liveStatus, networkSta
       ) : (
         <>
           <p className="mt-4 text-base font-semibold text-ink">
-            {diagnosis.stale ? "Latest indexed base fee" : "Current base fee"}: <span className="num">{formatGwei(snapshot.baseFee)} gwei</span>, <span className="num">{Number.isSafeInteger(snapshot.multiplierBips) ? bipsToMultiplier(snapshot.multiplierBips) : "unavailable"}</span> the <span className="num">{formatGwei(snapshot.minBaseFee)} gwei</span> floor.
+            {diagnosis.stale ? "Latest indexed base fee" : "Current base fee"}: <span className="num">{formatGwei(snapshot.baseFee)} gwei</span>, <span className="num">{headlineMultiplier(snapshot.multiplierBips)}</span> the <span className="num">{formatGwei(snapshot.minBaseFee)} gwei</span> floor.
           </p>
           <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
             <div>
@@ -146,6 +158,8 @@ export function WhyNow({ snapshot, series, seriesLoading, liveStatus, networkSta
               <dd className="mt-1 text-ink-2">
                 {diagnosis.stale
                   ? "Pressure source is unavailable while the live sample is stale."
+                  : snapshot.model === "unknown"
+                  ? "The pricing model for this sample is unidentified, so no pressure source is attributed."
                   : snapshot.model === "legacy"
                   ? !snapshot.legacy
                     ? "Legacy backlog and its fee-pressure contribution are unavailable."

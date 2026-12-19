@@ -32,9 +32,13 @@ vi.mock("@/hooks/useApi", () => ({
 }));
 let seriesData: Series | null = null;
 const seriesRefreshMock = vi.fn();
+const seriesRanges: (string | null)[] = [];
 vi.mock("@/hooks/useSeries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useSeries")>()),
-  useSeries: () => ({ ...emptyApi, data: seriesData, refresh: seriesRefreshMock }),
+  useSeries: (_network: string | null, range: string | null) => {
+    seriesRanges.push(range);
+    return { ...emptyApi, data: seriesData, refresh: () => seriesRefreshMock(range) };
+  },
 }));
 
 let liveInfo: Network | null = null;
@@ -58,6 +62,7 @@ describe("NetworkPage with a chain-id route", () => {
     liveOwnerActions = [];
     refreshMock.mockReset();
     seriesRefreshMock.mockReset();
+    seriesRanges.length = 0;
     apiOptions.clear();
   });
 
@@ -79,6 +84,27 @@ describe("NetworkPage with a chain-id route", () => {
     liveReorgs = 2;
     rerender(<NetworkPage network="robinhood" />);
     expect(refreshMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares the 24 h history with Why now, and refreshes its own 24 h series once the history shows another range", async () => {
+    routeParams = { network: "robinhood" };
+    const action = (block: number): OwnerAction => ({ block, at: "2026-09-06T07:20:00Z", txHash: `0x${block}`, method: "setMinimumL2BaseFee", selector: "0xcc0d556a", args: {} });
+    const { rerender } = render(<NetworkPage network="robinhood" />);
+    // The history starts on 24 h, so the page makes no second 24 h request.
+    expect(seriesRanges.slice(0, 2)).toEqual(["24h", null]);
+    liveOwnerActions = [action(1_300)];
+    rerender(<NetworkPage network="robinhood" />);
+    expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "24h")).toHaveLength(1);
+    seriesRefreshMock.mockReset();
+    await userEvent.click(within(screen.getByRole("group", { name: "History range" })).getByRole("button", { name: "1h" }));
+    seriesRanges.length = 0;
+    rerender(<NetworkPage network="robinhood" />);
+    expect(seriesRanges.slice(0, 2)).toEqual(["1h", "24h"]);
+    liveOwnerActions = [action(1_301), ...liveOwnerActions];
+    rerender(<NetworkPage network="robinhood" />);
+    // The history's own 1 h range and the separate 24 h series behind Why now are both refetched.
+    expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "1h")).toHaveLength(1);
+    expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "24h")).toHaveLength(1);
   });
 
   it("says the parameters changed when a pricing call arrives, and refetches the range that call redefined", () => {

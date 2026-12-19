@@ -9,7 +9,8 @@ import { formatGwei, formatInteger } from "@/utils/format";
 /** What the sampled state prices to: the per-constraint contributions in bips, their sum, the fee they imply with dt = 0, and P4 of it. */
 export type LivePricing = { contributions: number[]; exponent: number; predicted: bigint; multiplier: number };
 
-/** The pricing a snapshot implies, through the same integer pricer the chain uses. Null without a snapshot. */
+/** The pricing a snapshot implies, through the same integer pricer the chain uses. Null without a snapshot,
+ * without legacy parameters, or when the model is unknown: no equation is computed for a model nobody identified. */
 export function livePricing(snapshot: LiveSnapshot | null): LivePricing | null {
   if (!snapshot) return null;
   const minFee = BigInt(snapshot.minBaseFee);
@@ -18,6 +19,7 @@ export function livePricing(snapshot: LiveSnapshot | null): LivePricing | null {
     const exponent = legacyExponentBips(toLegacyState(snapshot.legacy));
     return { contributions: [Number(exponent)], exponent: Number(exponent), predicted: baseFeeFromExponent(minFee, exponent), multiplier: Number(approxExpBips(exponent)) / 10_000 };
   }
+  if (snapshot.model === "unknown") return null;
   const contributions = contributionsBips(snapshot.constraints);
   const exponent = contributions.reduce((a, b) => a + b, 0);
   const bips = BigInt(exponent);
