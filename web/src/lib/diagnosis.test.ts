@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LiveSnapshot, Series, SeriesPoint } from "@/types";
-import { DIAGNOSIS_STALE_AFTER_MS, MATCHED_HISTORY_MIN_COVERAGE, diagnose, dominantPressure, feeChange, historicalRate } from "./diagnosis";
+import { DIAGNOSIS_STALE_AFTER_MS, MATCHED_HISTORY_MAX_LAG_SECONDS, MATCHED_HISTORY_MIN_COVERAGE, demandComparison, diagnose, dominantPressure, feeChange, historicalRate } from "./diagnosis";
 
 const NOW = 2_000_000;
 const NOW_MS = NOW * 1000;
@@ -71,6 +71,17 @@ describe("matched history", () => {
     expect(historicalRate(series(missing), NOW, 86_400)).toBeNull();
   });
 
+  it("ends the period at the newest complete bucket, so the bucket still filling is lag rather than a hole", () => {
+    const filling = [...full.slice(1), { ...point(NOW), coverage: 0.4, completeness: "partial" as const }];
+    expect(historicalRate(series(filling), NOW + 24, 600)).toMatchObject({ rate: 39_000_000, coverage: 1, endsAgo: 24 });
+    // A cached response: the newest complete bucket ended ten minutes before the live block.
+    expect(historicalRate(series(full), NOW + 600, 329)).toMatchObject({ coverage: 1, endsAgo: 600 });
+    expect(historicalRate(series(full), NOW + MATCHED_HISTORY_MAX_LAG_SECONDS, 329)).not.toBeNull();
+    expect(historicalRate(series(full), NOW + MATCHED_HISTORY_MAX_LAG_SECONDS + 1, 329)).toBeNull();
+    // A bucket ending after the live block is not yet history.
+    expect(historicalRate(series([point(NOW - 60)]), NOW - 30, 60)).toBeNull();
+  });
+
   it("rejects an unknown rate, a per-block series, and invalid windows", () => {
     expect(historicalRate(series([{ ...point(NOW - 60), computeGasPerSecond: null }]), NOW, 60)).toBeNull();
     expect(historicalRate({ ...series(full), resolution: "block" }, NOW, 60)).toBeNull();
@@ -107,6 +118,22 @@ describe("the answer-first diagnosis", () => {
     expect(diagnose(short, series(full), NOW_MS).demand).toBeNull();
     expect(diagnose(snapshot, series(full), NOW_MS + DIAGNOSIS_STALE_AFTER_MS)).toMatchObject({ stale: false });
     expect(diagnose(snapshot, series(full), NOW_MS + DIAGNOSIS_STALE_AFTER_MS + 1)).toMatchObject({ stale: true, dominant: null, change: null, demand: null, direction: null });
+  });
+
+  it("holds the 60 s load against the lowest target when no constraint contributes", () => {
+    const rest = { ...snapshot, constraints: snapshot.constraints.map((constraint) => ({ ...constraint, backlog: 0, exponentBips: 0 })) };
+    expect(demandComparison(rest, null, null)).toMatchObject({ rate: 50_000_000, target: 40_000_000, periodSeconds: 60, constraintIndex: 1 });
+    expect(diagnose(rest, series(full), NOW_MS).direction).toBe("building");
+    expect(diagnose({ ...rest, computeGasPerSecond: { s10: 1, s60: 1 } }, series(full), NOW_MS).direction).toBe("clear");
+    // An unreadable constraint is not at rest, and an unidentified model has nothing to compare.
+    expect(demandComparison({ ...rest, constraints: [{ ...rest.constraints[0], target: Number.NaN }] }, null, null)).toBeNull();
+    expect(demandComparison({ ...rest, constraints: [] }, null, null)).toBeNull();
+    expect(demandComparison({ ...rest, model: "unknown" }, null, null)).toBeNull();
+  });
+
+  it("reads an unreadable time on either side as stale", () => {
+    expect(diagnose({ ...snapshot, sampledAt: "never" }, series(full), NOW_MS).stale).toBe(true);
+    expect(diagnose(snapshot, series(full), Number.NaN).stale).toBe(true);
   });
 
   it("reports no recent move without a complete bucket at the comparison time", () => {

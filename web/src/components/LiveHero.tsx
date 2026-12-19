@@ -777,7 +777,8 @@ export function LiveHeroView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <RangeTabs options={HERO_RANGE_OPTIONS} value={range} onChange={onRangeChange ?? (() => undefined)} label="Base fee chart range" loading={range !== "live" && seriesLoading && series !== null} />
               <div className="flex items-center gap-2">
-                <span className="text-xs text-ink-3">Times: Local</span>
+                {/* The live axis counts back from the newest block rather than reading a clock. */}
+                <span className="text-xs text-ink-3">{range === "live" ? "Times: before now" : "Times: Local"}</span>
                 <StatusPill status={status} announce={false} />
                 <EnlargeLink network={network} view={chartView("base-fee")} range={range} size="hero" />
               </div>

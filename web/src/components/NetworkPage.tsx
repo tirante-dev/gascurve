@@ -8,9 +8,9 @@ import { useRefreshOnOwnerAction, useSeries } from "@/hooks/useSeries";
 import { getOwnerActions } from "@/lib/api/constraints";
 import { getStatus, listNetworks } from "@/lib/api/networks";
 import { latestConstraintAction } from "@/lib/ownerActions";
-import type { LiveSnapshot, Network, NetworkStatus, OwnerAction, PricerModel, SeriesRange, StatusResponse } from "@/types";
+import type { LiveSnapshot, OwnerAction, PricerModel, SeriesRange } from "@/types";
 import { formatGas, formatGasPerSecond, formatInteger } from "@/utils/format";
-import { canonicalNetworkName, findNetwork, isUnknownNetwork, networkPricerModel } from "@/utils/network";
+import { canonicalNetworkName, findNetwork, isUnknownNetwork, matchingNetworkStatus, networkPricerModel } from "@/utils/network";
 import { ConstraintCards } from "./ConstraintCards";
 import { DataFooter } from "./DataFooter";
 import { FeeFlows } from "./FeeFlows";
@@ -36,12 +36,6 @@ function mergeActions(fetched: OwnerAction[] | null, live: OwnerAction[]): Owner
   const seen = new Set(fetched.map((a) => `${a.txHash}-${a.block}`));
   const fresh = live.filter((a) => !seen.has(`${a.txHash}-${a.block}`));
   return [...fresh, ...fetched].sort((a, b) => b.block - a.block);
-}
-
-export function matchingNetworkStatus(status: StatusResponse | null, snapshot: LiveSnapshot | null, info: Network | null): NetworkStatus | null {
-  if (!status) return null;
-  const chainId = snapshot?.chainId ?? info?.chainId;
-  return status.networks.find((candidate) => chainId !== undefined && candidate.chainId === chainId) ?? status.networks.find((candidate) => candidate.name === info?.name) ?? null;
 }
 
 export function ModelSummary({ model, snapshot, network, displayName }: { model: PricerModel; snapshot: Pick<LiveSnapshot, "model" | "legacy"> | null; network: string; displayName: string }) {
@@ -78,9 +72,6 @@ export function ModelSummary({ model, snapshot, network, displayName }: { model:
     </p>
   );
 }
-
-/** A refresh with nothing to refresh, for a request the page has switched off. */
-const NO_REFRESH = () => undefined;
 
 const SECTION_LINKS = [
   ["why-now", "Why now"],
@@ -127,10 +118,9 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
   // the same feed from the same hook.
   const { live, smooth, snapshot } = useNetworkLive(name);
   const series = useSeries(name, range);
-  // Why now reads 24 h. When the history shows 24 h too, both use the one state, so a refresh of one is
-  // a refresh of the other; otherwise the separate 24 h series is refreshed beside it below.
-  const ownDiagnosisSeries = useSeries(name, range === "24h" ? null : "24h");
-  const diagnosisSeries = range === "24h" ? series : ownDiagnosisSeries;
+  // Why now always reads 24 h, whatever the history shows, so switching the history range never blanks it.
+  // The request is shared with a 24 h history; the state is not, so both are refreshed on owner actions.
+  const diagnosisSeries = useSeries(name, "24h");
   const networks = useApi("networks", useCallback((signal: AbortSignal) => listNetworks({ signal }), []), { refetchMs: 300_000 });
   const apiStatus = useApi("status", useCallback((signal: AbortSignal) => getStatus({ signal }), []), { refetchMs: 60_000 });
   // Owner actions are pushed over the socket as they happen; the REST list is
@@ -146,7 +136,7 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
     refreshOwnerActions();
   }, [live.reorgs, refreshOwnerActions]);
   useRefreshOnOwnerAction(live.ownerActions, series.refresh);
-  useRefreshOnOwnerAction(live.ownerActions, range === "24h" ? NO_REFRESH : ownDiagnosisSeries.refresh);
+  useRefreshOnOwnerAction(live.ownerActions, diagnosisSeries.refresh);
   const actions = useMemo(() => mergeActions(ownerActions.data, live.ownerActions), [ownerActions.data, live.ownerActions]);
   // Only the socket's actions: the REST list carries every historical change, and the newest of those
   // is not news about this session.
@@ -156,7 +146,9 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
   // Which pricer the history belongs to. The series carries no model of its
   // own; an empty constraint-set list must not be read as legacy.
   const model = networkPricerModel(snapshot, info);
-  const networkStatus = useMemo(() => matchingNetworkStatus(apiStatus.data, snapshot, info), [apiStatus.data, snapshot, info]);
+  const networkStatus = useMemo(() => matchingNetworkStatus(apiStatus.data, snapshot, info, name), [apiStatus.data, snapshot, info, name]);
+  // A disabled network is left out of /networks and /live, so only /status still knows it.
+  const disabled = networkStatus?.status === "disabled";
   const displayName = info?.displayName ?? name;
   const historyDomain = useMemo<TimeDomain | null>(() => (series.data && series.data.points.length >= 2 ? [series.data.from, series.data.to] : null), [series.data]);
 
@@ -202,7 +194,11 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
           </ul>
         </nav>
 
-        {unknown ? (
+        {disabled ? (
+          <div className="vw-card mb-6 p-4 text-sm text-ink-2">
+            Collection is disabled for <span className="num text-ink">{networkStatus?.name ?? name}</span>, so the api serves no live data or history for it. Pick another network from the list above.
+          </div>
+        ) : unknown ? (
           <div className="vw-card mb-6 p-4 text-sm text-ink-2">
             The api does not know a network called <span className="num text-ink">{name}</span>. Pick one from the list above.
           </div>
@@ -213,6 +209,7 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
           snapshot={snapshot}
           series={diagnosisSeries.data}
           seriesLoading={diagnosisSeries.loading}
+          seriesError={diagnosisSeries.error}
           liveStatus={live.status}
           networkStatus={networkStatus}
           listener={apiStatus.data?.listener}
@@ -273,7 +270,7 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
       </main>
 
       <div id="data-method" className="scroll-mt-4">
-        <DataFooter snapshot={snapshot} series={series.data} networkInfo={info} status={live.status} apiStatus={apiStatus.data} />
+        <DataFooter snapshot={snapshot} series={series.data} networkInfo={info} route={name} status={live.status} apiStatus={apiStatus.data} />
       </div>
     </div>
   );

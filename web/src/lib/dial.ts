@@ -46,9 +46,16 @@ export function dialArc(from: number, to: number, radius = DIAL_RADIUS): string 
   return `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} A ${radius} ${radius} 0 0 1 ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
 }
 
-/** The endpoints and decade midpoint make the logarithmic context explicit. */
-export const DIAL_MAJOR_TICKS: readonly number[] = [1, 10, DIAL_MAX];
-export const DIAL_MINOR_TICKS: readonly number[] = [1.3, 1.6, 2, 3, 4, 5, 6, 7, 8, 20, 30, 50, 70];
+/** Long ticks at both ends and at every labelled multiple. */
+export const DIAL_MAJOR_TICKS: readonly number[] = [1, 2, 10, 50, DIAL_MAX];
+/** The labelled multiples. An end has no numeral: there the ring meets the horizon, so a label sits on
+ * that line or runs off the face. The scale line under the readout names both ends instead. */
+export const DIAL_NUMERALS: readonly number[] = [2, 10, 50];
+export const DIAL_MINOR_TICKS: readonly number[] = [1.3, 1.6, 3, 4, 5, 6, 7, 8, 20, 30, 70];
+
+export function dialNumeralText(multiplier: number): string {
+  return `${multiplier}×`;
+}
 
 /** Half the angular width of the needle's base, as a fraction of the half turn. */
 const NEEDLE_HALF = 0.055;

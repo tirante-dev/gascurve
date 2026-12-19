@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Network, OwnerAction, Series } from "@/types";
+import type { Network, NetworkStatus, OwnerAction, Series, StatusResponse } from "@/types";
 
 vi.mock("recharts", async (importOriginal) => {
   const original = await importOriginal<typeof import("recharts")>();
@@ -23,11 +23,37 @@ const networks: Network[] = [
 
 const emptyApi = { data: null, error: null, loading: false, updatedAt: null, refresh: () => undefined };
 const refreshMock = vi.fn();
+const statusEntry = (name: string, chainId: number, state: NetworkStatus["status"]): NetworkStatus => ({
+  name,
+  chainId,
+  enabled: state !== "disabled",
+  headBlock: 0,
+  headAt: null,
+  lagSeconds: null,
+  lastSampleAt: null,
+  lastError: null,
+  rateLimitEvents: 0,
+  last429At: null,
+  backfillCursor: null,
+  arbosVersion: null,
+  degraded: false,
+  capacity: { configuredCallsPerSecond: 0, requiredCallsPerSecond: 0, observedCallsPerSecond: 0, headroomCallsPerSecond: 0, saturated: false, at: null, checkpointError: false },
+  holes: { pending: 0, blocks: 0, unfillable: 0, retrying: 0, oldestAgeSeconds: 0, checkpointError: false, pendingBlocks: 0, oldestPendingAt: null, oldestPendingAgeSeconds: null },
+  status: state,
+  degradedReasons: [],
+  collector: null,
+  activeEndpoint: 0,
+  failovers: 0,
+  endpoints: [],
+});
+let statusData: StatusResponse | null = null;
 const apiOptions = new Map<string, { refetchMs?: number } | undefined>();
 vi.mock("@/hooks/useApi", () => ({
   useApi: (key: string | null, _fetcher: unknown, options?: { refetchMs?: number }) => {
     if (key !== null) apiOptions.set(key, options);
-    return key === "networks" ? { ...emptyApi, data: networks } : { ...emptyApi, refresh: refreshMock };
+    if (key === "networks") return { ...emptyApi, data: networks };
+    if (key === "status") return { ...emptyApi, data: statusData, refresh: refreshMock };
+    return { ...emptyApi, refresh: refreshMock };
   },
 }));
 let seriesData: Series | null = null;
@@ -64,6 +90,18 @@ describe("NetworkPage with a chain-id route", () => {
     seriesRefreshMock.mockReset();
     seriesRanges.length = 0;
     apiOptions.clear();
+    statusData = null;
+  });
+
+  it("says collection is disabled for a network only /status still lists, instead of calling it unknown", () => {
+    routeParams = { network: "sepolia" };
+    statusData = { version: "test", status: "healthy", networks: [statusEntry("sepolia", 11155111, "disabled")] };
+    render(<NetworkPage network="sepolia" />);
+    expect(screen.getByText(/so the api serves no live data or history for it/)).toHaveTextContent("Collection is disabled for sepolia, so the api serves no live data or history for it. Pick another network from the list above.");
+    // Why now and the footer find it through /status too.
+    expect(screen.getByText(/Collection is disabled for this network\./)).toBeInTheDocument();
+    expect(screen.queryByText(/does not know a network called/)).toBeNull();
+    expect(screen.getByText("Collection disabled")).toBeInTheDocument();
   });
 
   it("revalidates the owner-action list on an interval and again on every reorg", () => {
@@ -86,15 +124,16 @@ describe("NetworkPage with a chain-id route", () => {
     expect(refreshMock).toHaveBeenCalledTimes(2);
   });
 
-  it("shares the 24 h history with Why now, and refreshes its own 24 h series once the history shows another range", async () => {
+  it("keeps Why now on a 24 h series of its own whatever the history shows, and refreshes both on an owner action", async () => {
     routeParams = { network: "robinhood" };
     const action = (block: number): OwnerAction => ({ block, at: "2026-09-06T07:20:00Z", txHash: `0x${block}`, method: "setMinimumL2BaseFee", selector: "0xcc0d556a", args: {} });
     const { rerender } = render(<NetworkPage network="robinhood" />);
-    // The history starts on 24 h, so the page makes no second 24 h request.
-    expect(seriesRanges.slice(0, 2)).toEqual(["24h", null]);
+    // A state of its own, so a range switch never hands Why now the history's empty slot. The request
+    // itself is still shared while both ask for 24 h.
+    expect(seriesRanges.slice(0, 2)).toEqual(["24h", "24h"]);
     liveOwnerActions = [action(1_300)];
     rerender(<NetworkPage network="robinhood" />);
-    expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "24h")).toHaveLength(1);
+    expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "24h")).toHaveLength(2);
     seriesRefreshMock.mockReset();
     await userEvent.click(within(screen.getByRole("group", { name: "History range" })).getByRole("button", { name: "1h" }));
     seriesRanges.length = 0;
@@ -102,7 +141,7 @@ describe("NetworkPage with a chain-id route", () => {
     expect(seriesRanges.slice(0, 2)).toEqual(["1h", "24h"]);
     liveOwnerActions = [action(1_301), ...liveOwnerActions];
     rerender(<NetworkPage network="robinhood" />);
-    // The history's own 1 h range and the separate 24 h series behind Why now are both refetched.
+    // The history's own 1 h range and the 24 h series behind Why now are both refetched.
     expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "1h")).toHaveLength(1);
     expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "24h")).toHaveLength(1);
   });
@@ -114,11 +153,12 @@ describe("NetworkPage with a chain-id route", () => {
     expect(screen.queryByText(/Parameters changed at block/)).toBeNull();
     expect(seriesRefreshMock).not.toHaveBeenCalled();
     // A floor change is history the range must be refetched for, but it does not redefine the cards.
-    // Both askers refetch: the history section and the hero each hold a range of their own.
+    // Every asker refetches, since each holds a range of its own.
     liveOwnerActions = [action(1_233, "setMinimumL2BaseFee")];
     rerender(<NetworkPage network="robinhood" />);
     expect(screen.queryByText(/Parameters changed at block/)).toBeNull();
-    expect(seriesRefreshMock).toHaveBeenCalledTimes(2);
+    // The history section, the hero, and the 24 h series behind Why now.
+    expect(seriesRefreshMock).toHaveBeenCalledTimes(3);
     liveOwnerActions = [action(1_234, "setGasPricingConstraints"), ...liveOwnerActions];
     rerender(<NetworkPage network="robinhood" />);
     const notice = screen.getByText(/Parameters changed at block/);
@@ -126,9 +166,9 @@ describe("NetworkPage with a chain-id route", () => {
     expect(notice).toHaveTextContent("setGasPricingConstraints");
     expect(within(notice).getByRole("link", { name: "See the owner actions." })).toHaveAttribute("href", "#owner");
     // The 30d and all-time ranges never refetch on their own, so the socket is what refreshes them.
-    expect(seriesRefreshMock).toHaveBeenCalledTimes(4);
+    expect(seriesRefreshMock).toHaveBeenCalledTimes(6);
     rerender(<NetworkPage network="robinhood" />);
-    expect(seriesRefreshMock).toHaveBeenCalledTimes(4);
+    expect(seriesRefreshMock).toHaveBeenCalledTimes(6);
   });
 
   it("lets every heading stand alone, with no section description under it", () => {

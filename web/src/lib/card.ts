@@ -6,12 +6,13 @@ import {
   DIAL_CX,
   DIAL_CY,
   DIAL_MAJOR_TICKS,
-  DIAL_MAX,
   DIAL_MINOR_TICKS,
+  DIAL_NUMERALS,
   DIAL_RADIUS,
   DIAL_VIEW_H,
   DIAL_VIEW_W,
   dialArc,
+  dialNumeralText,
   dialPoint,
   dialPosition,
   needlePoints,
@@ -54,16 +55,14 @@ export const CARD_DIAL_SCALE = 2.4;
 export const CARD_DIAL_W = DIAL_VIEW_W * CARD_DIAL_SCALE;
 export const CARD_DIAL_H = DIAL_VIEW_H * CARD_DIAL_SCALE;
 
-const NUMERAL_TEXT: Record<number, string> = { 1: "1×", 10: "10×", [DIAL_MAX]: `${DIAL_MAX}×` };
-
 /** A ring numeral and the point it is centred on, in card pixels. Placed by the renderer rather than the
  * SVG so it comes out in the card's own face; see the note at the top of this file. */
 export type CardNumeral = { text: string; x: number; y: number };
 
 export function cardNumerals(scale = CARD_DIAL_SCALE): CardNumeral[] {
-  return DIAL_MAJOR_TICKS.map((m) => {
+  return DIAL_NUMERALS.map((m) => {
     const p = dialPoint(dialPosition(m), R_NUMERAL);
-    return { text: NUMERAL_TEXT[m], x: p.x * scale, y: p.y * scale };
+    return { text: dialNumeralText(m), x: p.x * scale, y: p.y * scale };
   });
 }
 

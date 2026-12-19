@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { canonicalNetworkName, findNetwork, isChainIdParam, isUnknownNetwork, networkLabel, networkPricerModel } from "./network";
+import type { NetworkStatus, StatusResponse } from "@/types";
+import { canonicalNetworkName, findNetwork, isChainIdParam, isUnknownNetwork, matchingNetworkStatus, networkLabel, networkPricerModel } from "./network";
 
 const networks = [
   { name: "robinhood", chainId: 4663 },
@@ -30,6 +31,46 @@ describe("network route helpers", () => {
     expect(canonicalNetworkName("4663", null)).toBeNull();
     // A hello for another network never redirects.
     expect(canonicalNetworkName("4663", { name: "arbitrum-one", chainId: 42161 })).toBeNull();
+  });
+});
+
+const statusEntry = (name: string, chainId: number, state: NetworkStatus["status"]): NetworkStatus => ({
+  name,
+  chainId,
+  enabled: state !== "disabled",
+  headBlock: 0,
+  headAt: null,
+  lagSeconds: null,
+  lastSampleAt: null,
+  lastError: null,
+  rateLimitEvents: 0,
+  last429At: null,
+  backfillCursor: null,
+  arbosVersion: null,
+  degraded: false,
+  capacity: { configuredCallsPerSecond: 0, requiredCallsPerSecond: 0, observedCallsPerSecond: 0, headroomCallsPerSecond: 0, saturated: false, at: null, checkpointError: false },
+  holes: { pending: 0, blocks: 0, unfillable: 0, retrying: 0, oldestAgeSeconds: 0, checkpointError: false, pendingBlocks: 0, oldestPendingAt: null, oldestPendingAgeSeconds: null },
+  status: state,
+  degradedReasons: [],
+  collector: null,
+  activeEndpoint: 0,
+  failovers: 0,
+  endpoints: [],
+});
+
+describe("matchingNetworkStatus", () => {
+  const status: StatusResponse = { version: "test", status: "healthy", networks: [statusEntry("robinhood", 4663, "healthy"), statusEntry("sepolia", 11155111, "disabled")] };
+
+  it("matches by chain id, then by name", () => {
+    expect(matchingNetworkStatus(status, { chainId: 4663 }, null)?.name).toBe("robinhood");
+    expect(matchingNetworkStatus(status, null, { name: "robinhood", chainId: 1 })?.name).toBe("robinhood");
+    expect(matchingNetworkStatus(null, { chainId: 4663 }, null)).toBeNull();
+  });
+
+  it("finds a disabled network by its route alone, which /networks and /live leave out", () => {
+    expect(matchingNetworkStatus(status, null, null, "sepolia")?.status).toBe("disabled");
+    expect(matchingNetworkStatus(status, null, null, "11155111")?.status).toBe("disabled");
+    expect(matchingNetworkStatus(status, null, null, "nowhere")).toBeNull();
   });
 });
 

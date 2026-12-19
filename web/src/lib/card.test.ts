@@ -73,13 +73,14 @@ describe("cardDialSvg", () => {
 });
 
 describe("cardNumerals", () => {
-  it("places the scale endpoints and decade midpoint on the numeral ring", () => {
+  it("places the gauge's numerals on the ring, none of them at an end where the ring meets the horizon", () => {
     const numerals = cardNumerals(2);
-    expect(numerals.map((n) => n.text)).toEqual(["1×", "10×", "100×"]);
-    const first = dialPoint(dialPosition(1), R_NUMERAL);
-    expect(numerals[0]).toEqual({ text: "1×", x: first.x * 2, y: first.y * 2 });
-    const last = dialPoint(dialPosition(DIAL_MAX), R_NUMERAL);
-    expect(numerals[2]).toEqual({ text: "100×", x: last.x * 2, y: last.y * 2 });
+    expect(numerals.map((n) => n.text)).toEqual(["2×", "10×", "50×"]);
+    const first = dialPoint(dialPosition(2), R_NUMERAL);
+    expect(numerals[0]).toEqual({ text: "2×", x: first.x * 2, y: first.y * 2 });
+    const last = dialPoint(dialPosition(50), R_NUMERAL);
+    expect(numerals[2]).toEqual({ text: "50×", x: last.x * 2, y: last.y * 2 });
+    expect(numerals.every((n) => n.y < DIAL_CY * 2)).toBe(true);
   });
 });
 

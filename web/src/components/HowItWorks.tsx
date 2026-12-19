@@ -91,7 +91,7 @@ export function HowItWorks({ network }: { network: string }) {
                         <span className="text-ink-2">unavailable right now</span>
                       )}
                     </dd>
-                    {set && !legacy ? (
+                    {set && model === "constraints" ? (
                       <dd className="num mt-1 text-xs text-ink-3">
                         in force since block {set.effectiveBlock.toLocaleString("en-US")}, {formatUtc(set.effectiveAt)} ({set.source.replace("_", " ")})
                       </dd>

@@ -112,6 +112,13 @@ describe("HowItWorks", () => {
     expect(screen.getByText("robinhood")).toBeInTheDocument();
   });
 
+  it("drops the set's provenance under a sample whose pricing model is unidentified", () => {
+    answers = { ...answers, "robinhood:live-quote": { ...snapshot, model: "unknown", constraints: [] } };
+    render(<HowItWorks network="robinhood" />);
+    expect(screen.getByText("model unavailable right now")).toBeInTheDocument();
+    expect(screen.queryByText(/in force since block/)).toBeNull();
+  });
+
   it("falls back to the live snapshot's own definition when the constraint endpoint has nothing", () => {
     answers = { "robinhood:live-quote": snapshot, networks };
     render(<HowItWorks network="robinhood" />);

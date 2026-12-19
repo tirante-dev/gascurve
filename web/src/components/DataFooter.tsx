@@ -4,6 +4,7 @@ import { useTicker } from "@/hooks/useTicker";
 import { unvouchedKind } from "@/lib/fidelity";
 import type { LiveSnapshot, LiveStatus, Network, NetworkStatus, Series, StatusResponse } from "@/types";
 import { formatAgo, formatDateTime, formatInteger } from "@/utils/format";
+import { matchingNetworkStatus } from "@/utils/network";
 import { Bips } from "./primitives";
 
 const TRANSPORT_COPY: Record<LiveStatus, string> = {
@@ -67,7 +68,7 @@ function listenerStatus(apiStatus: StatusResponse | null): string {
 }
 
 /** `now` is for a caller that fixes the clock; left out, the footer keeps its own so the page above it does not tick. */
-export function DataFooter({ snapshot, series, networkInfo, status, apiStatus, now }: { snapshot: LiveSnapshot | null; series: Series | null; networkInfo: Network | null; status: LiveStatus; apiStatus: StatusResponse | null; now?: number }) {
+export function DataFooter({ snapshot, series, networkInfo, route, status, apiStatus, now }: { snapshot: LiveSnapshot | null; series: Series | null; networkInfo: Network | null; route?: string; status: LiveStatus; apiStatus: StatusResponse | null; now?: number }) {
   const ticked = useTicker(now === undefined ? 1000 : 0);
   const clock = now ?? ticked;
   const maxReplayError = series && series.points.length > 0 ? Math.max(...series.points.map((p) => p.replayErrorBips)) : null;
@@ -76,8 +77,7 @@ export function DataFooter({ snapshot, series, networkInfo, status, apiStatus, n
   // the numbers may be right, nobody has checked the model that produced them.
   const unvouched = series ? series.points.filter((p) => unvouchedKind(p) !== null).length : 0;
   const sampledAgo = snapshot ? (clock - new Date(snapshot.sampledAt).getTime()) / 1000 : null;
-  const chainId = snapshot?.chainId ?? networkInfo?.chainId;
-  const networkStatus = apiStatus?.networks.find((network) => (chainId === undefined ? false : network.chainId === chainId)) ?? apiStatus?.networks.find((network) => network.name === networkInfo?.name) ?? null;
+  const networkStatus = matchingNetworkStatus(apiStatus, snapshot, networkInfo, route);
   const collector = networkStatus?.collector ?? null;
   const heartbeatAt = collector?.heartbeatAt ?? null;
   const telemetryAt = heartbeatAt ? Date.parse(heartbeatAt) : Number.NaN;

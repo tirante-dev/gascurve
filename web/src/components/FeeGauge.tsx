@@ -7,11 +7,13 @@ import {
   DIAL_MAJOR_TICKS,
   DIAL_MAX,
   DIAL_MINOR_TICKS,
+  DIAL_NUMERALS,
   DIAL_RADIUS,
   DIAL_SCALE_LABEL,
   DIAL_VIEW_H,
   DIAL_VIEW_W,
   dialArc,
+  dialNumeralText,
   dialPoint,
   dialPosition,
   GRID_H,
@@ -33,8 +35,6 @@ import { Figure, HoverNote, Term } from "./primitives";
 /** How far the unlit ring is turned down. It has to read as the same tube as the lit stretch, unpowered. */
 const DIM = 0.22;
 
-const NUMERAL_TEXT: Record<number, string> = { 1: "1×", 10: "10×", [DIAL_MAX]: `${DIAL_MAX}×` };
-
 function Ticks() {
   return (
     <>
@@ -46,15 +46,14 @@ function Ticks() {
       {DIAL_MAJOR_TICKS.map((m) => {
         const a = dialPoint(dialPosition(m), R_TICK_MAJOR);
         const b = dialPoint(dialPosition(m), R_TICK_OUT);
+        return <line key={`maj-${m}`} x1={a.x.toFixed(2)} y1={a.y.toFixed(2)} x2={b.x.toFixed(2)} y2={b.y.toFixed(2)} stroke="var(--ink-2)" strokeWidth={1.8} strokeLinecap="round" />;
+      })}
+      {DIAL_NUMERALS.map((m) => {
         const n = dialPoint(dialPosition(m), R_NUMERAL);
-        const anchor = m === 1 ? "start" : m === DIAL_MAX ? "end" : "middle";
         return (
-          <g key={`maj-${m}`}>
-            <line x1={a.x.toFixed(2)} y1={a.y.toFixed(2)} x2={b.x.toFixed(2)} y2={b.y.toFixed(2)} stroke="var(--ink-2)" strokeWidth={1.8} strokeLinecap="round" />
-            <text x={n.x.toFixed(1)} y={n.y.toFixed(1)} textAnchor={anchor} dominantBaseline="middle" fontFamily="var(--font-display)" fontWeight={500} fontSize={10} fill="var(--ink-2)">
-              {NUMERAL_TEXT[m]}
-            </text>
-          </g>
+          <text key={`num-${m}`} x={n.x.toFixed(1)} y={n.y.toFixed(1)} textAnchor="middle" dominantBaseline="middle" fontFamily="var(--font-display)" fontWeight={500} fontSize={10} fill="var(--ink-2)">
+            {dialNumeralText(m)}
+          </text>
         );
       })}
     </>

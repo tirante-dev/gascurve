@@ -5,11 +5,13 @@ import {
   DIAL_MAJOR_TICKS,
   DIAL_MAX,
   DIAL_MINOR_TICKS,
+  DIAL_NUMERALS,
   DIAL_RADIUS,
   DIAL_SCALE_LABEL,
   DIAL_VIEW_H,
   DIAL_VIEW_W,
   dialArc,
+  dialNumeralText,
   dialPoint,
   dialPosition,
   GRID_H,
@@ -77,9 +79,20 @@ describe("the instrument's box", () => {
     expect(DIAL_VIEW_H).toBeGreaterThanOrEqual(DIAL_CY + R_HUB);
     expect(DIAL_VIEW_H - DIAL_CY).toBeLessThan(DIAL_RADIUS);
   });
-  it("numbers the scale endpoints and decade midpoint", () => {
-    expect(DIAL_MAJOR_TICKS).toEqual([1, 10, DIAL_MAX]);
-    expect(DIAL_MINOR_TICKS).not.toContain(10);
+  it("marks both ends with long ticks and labels only multiples clear of the horizon", () => {
+    expect(DIAL_MAJOR_TICKS).toEqual([1, 2, 10, 50, DIAL_MAX]);
+    expect(DIAL_NUMERALS).toEqual([2, 10, 50]);
+    expect(DIAL_NUMERALS.every((m) => DIAL_MAJOR_TICKS.includes(m))).toBe(true);
+    expect(DIAL_MINOR_TICKS.some((m) => DIAL_MAJOR_TICKS.includes(m))).toBe(false);
+    // A 10 unit numeral, centred, three glyphs wide: its box must sit wholly above the horizon line and
+    // inside the face, which an end numeral (on the horizon, against the bezel) never did.
+    for (const m of DIAL_NUMERALS) {
+      const { x, y } = dialPoint(dialPosition(m), R_NUMERAL);
+      expect(y + 5).toBeLessThan(DIAL_CY - 10);
+      expect(x - 10).toBeGreaterThan(0);
+      expect(x + 10).toBeLessThan(DIAL_VIEW_W);
+    }
+    expect(dialNumeralText(50)).toBe("50×");
     expect(DIAL_MINOR_TICKS.every((m) => m > 1 && m < DIAL_MAX)).toBe(true);
     expect([...DIAL_MINOR_TICKS]).toEqual([...DIAL_MINOR_TICKS].sort((a, b) => a - b));
     expect(PRESSURE_WIDTH).toBeGreaterThan(0);

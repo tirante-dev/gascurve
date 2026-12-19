@@ -163,7 +163,7 @@ describe("LiveHero", () => {
     expect(within(gauge).getByTestId("fee-gauge-multiplier")).toHaveClass("text-ink");
     expect(within(gauge).getByText("over floor")).toBeInTheDocument();
     expect(within(gauge).getByText("Pressure scale · logarithmic 1× to 100×")).toBeInTheDocument();
-    expect([...gauge.querySelectorAll("text")].map((node) => node.textContent)).toEqual(["1×", "10×", "100×"]);
+    expect([...gauge.querySelectorAll("text")].map((node) => node.textContent)).toEqual(["2×", "10×", "50×"]);
     const gradient = within(gauge).getByTestId("fee-gauge-pressure-gradient");
     expect([...gradient.querySelectorAll("stop")].map((stop) => stop.getAttribute("stop-color"))).toEqual(["var(--seq-5)", "var(--seq-6)", "var(--seq-7)"]);
     expect(gauge.querySelector("[data-pressure='track']")).toHaveAttribute("stroke", expect.stringMatching(/pressure/));
@@ -288,6 +288,9 @@ describe("LiveHero", () => {
     // left out, so a shorter ring has nothing complete to draw.
     const blocks = sawtoothBlocks(6, snapshot.block.ts);
     const { rerender } = render(<LiveHeroView network="robinhood" snapshot={snapshot} values={null} blocks={blocks} nowMs={Date.parse(snapshot.sampledAt)} status="open" range="live" />);
+    // The live axis counts back from the newest block, so it names no clock.
+    expect(screen.getByText("Times: before now")).toBeInTheDocument();
+    expect(screen.queryByText("Times: Local")).toBeNull();
     // Live: whole seconds of blocks from the ring, in one unit named beside the chart.
     const throughput = screen.getByRole("figure", { name: /^Compute gas carried per second over the last 120 seconds/ });
     expect(throughput.firstElementChild).toHaveClass("h-[120px]");
@@ -312,6 +315,7 @@ describe("LiveHero", () => {
 
     // A history range: the bucketed rate against every target in force.
     rerender(<LiveHeroView network="robinhood" snapshot={snapshot} values={null} blocks={blocks} nowMs={Date.parse(snapshot.sampledAt)} status="open" range="24h" series={history} model="constraints" />);
+    expect(screen.getByText("Times: Local")).toBeInTheDocument();
     expect(screen.getByRole("figure", { name: /^Compute gas used per second in .* with each constraint target/ })).toBeInTheDocument();
     expect(screen.getByText("Network load per bucket against each target in force, 24h")).toBeInTheDocument();
     expect(screen.getByText(/^· compute gas per second · /)).toBeInTheDocument();

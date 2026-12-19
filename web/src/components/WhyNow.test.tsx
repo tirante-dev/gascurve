@@ -84,7 +84,87 @@ const status: NetworkStatus = {
   endpoints: [{ index: 0, ws: true, archive: true, disabled: false, error: null, wsCooling: false, wsError: null }],
 };
 
+/** The 24 h series as the api serves it: the window ends one second past the serving clock, and the last
+ * bucket is the minute still filling, partial by exactly the share of it that has elapsed. */
+const served = (servedAt: number): Series => {
+  const minute = servedAt - (servedAt % 60);
+  const elapsed = (servedAt + 1 - minute) / 60;
+  const points = Array.from({ length: 1_440 }, (_, index) => historyPoint(minute - 86_400 + (index + 1) * 60));
+  points[points.length - 1] = { ...points[points.length - 1], coverage: elapsed, completeness: "partial" };
+  return { ...series, from: servedAt + 1 - 86_400, to: servedAt + 1, points };
+};
+
 describe("WhyNow", () => {
+  it("calls the history healthy when the only partial bucket is the one still filling", () => {
+    render(<WhyNow snapshot={snapshot} series={served(NOW - 25)} seriesLoading={false} liveStatus="open" networkStatus={status} listener={{ ready: true, reconnects: 0, lastError: null }} now={NOW * 1000} />);
+    expect(screen.getByText("Data healthy")).toBeInTheDocument();
+    // A minute of lag on a day long period, and the one bucket the response starts after, are not news.
+    expect(screen.getByText(/compute rate/)).toHaveTextContent("24 h compute rate 39 Mgas/s vs 40 Mgas/s C2 target; 1 Mgas/s below target.");
+  });
+
+  it("calls the history healthy before the newest minute has a block, one bucket short of the edge", () => {
+    const early = served(NOW - 25);
+    render(<WhyNow snapshot={snapshot} series={{ ...early, points: early.points.slice(0, -1) }} seriesLoading={false} liveStatus="open" networkStatus={status} listener={{ ready: true, reconnects: 0, lastError: null }} now={NOW * 1000} />);
+    expect(screen.getByText("Data healthy")).toBeInTheDocument();
+  });
+
+  it("matches a short constraint against a cached response, and says how far back the period ends", () => {
+    // Served ten minutes ago, as the browser cache may hand it back; the 329 s window is Arbitrum One's.
+    const short = { ...snapshot, constraints: [{ target: 7_000_000, window: 329, backlog: 1, exponentBips: 10_000 }] };
+    render(<WhyNow snapshot={short} series={served(NOW - 600)} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText(/compute rate/)).toHaveTextContent("5.5 min compute rate 39 Mgas/s (ending 10 min ago) vs 7 Mgas/s C1 target; 32 Mgas/s above target.");
+  });
+
+  it("says why there is no matched rate rather than going quiet, for history past the lag it accepts", () => {
+    const short = { ...snapshot, constraints: [{ target: 7_000_000, window: 329, backlog: 1, exponentBips: 10_000 }] };
+    render(<WhyNow snapshot={short} series={served(NOW - 3_600)} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText("No matching complete 5.5 min rate is available. The 60 s burst rate is not substituted.")).toBeInTheDocument();
+  });
+
+  it("holds the load against the lowest target when every constraint is at rest", () => {
+    const rest = { ...snapshot, multiplierBips: 10_000, exponentBips: 0, constraints: snapshot.constraints.map((constraint) => ({ ...constraint, backlog: 0, exponentBips: 0 })) };
+    const { rerender } = render(<WhyNow snapshot={rest} series={series} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText(/1 min compute rate 50 Mgas\/s vs 40 Mgas\/s C2 target, the lowest; 10 Mgas\/s above target/)).toBeInTheDocument();
+    expect(screen.getByText(/pressure is building/)).toBeInTheDocument();
+    rerender(<WhyNow snapshot={{ ...rest, computeGasPerSecond: { s10: 1_000_000, s60: 1_000_000 } }} series={series} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText(/pressure is clear/)).toBeInTheDocument();
+  });
+
+  it("never prints a rate gap that rounds to zero", () => {
+    const close = { ...snapshot, computeGasPerSecond: { s10: 40_000_000.3, s60: 40_000_000.3 }, constraints: [{ ...snapshot.constraints[1], window: 60, exponentBips: 10_000 }] };
+    render(<WhyNow snapshot={close} series={series} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText(/less than 1 gas\/s above target/)).toBeInTheDocument();
+    expect(screen.queryByText(/ 0 gas\/s above/)).toBeNull();
+  });
+
+  it("does not call history healthy when a complete bucket carries no compute rate", () => {
+    const noRate = { ...series, points: series.points.map((point, index) => (index === 500 ? { ...point, computeGasPerSecond: null } : point)) };
+    render(<WhyNow snapshot={snapshot} series={noRate} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText("History partial")).toBeInTheDocument();
+    expect(screen.getByText(/1 bucket has no compute gas rate/)).toBeInTheDocument();
+  });
+
+  it("names a failed history request, with and without an earlier response to fall back on", () => {
+    const { rerender } = render(<WhyNow snapshot={snapshot} series={null} seriesLoading={false} seriesError="HTTP 503" liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText("History unavailable")).toBeInTheDocument();
+    expect(screen.getByText(/24 h history is unavailable: HTTP 503\./)).toBeInTheDocument();
+    rerender(<WhyNow snapshot={snapshot} series={series} seriesLoading={false} seriesError="HTTP 503" liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText("History refresh failed")).toBeInTheDocument();
+    expect(screen.queryByText("Data healthy")).toBeNull();
+  });
+
+  it("calls a multiple past 2^53 off scale, as the gauge does", () => {
+    render(<WhyNow snapshot={{ ...snapshot, multiplierBips: Number.MAX_SAFE_INTEGER + 2 }} series={series} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText(/Current base fee/)).toHaveTextContent("off scale over the 0.02 gwei floor.");
+  });
+
+  it("treats an unreadable sample time as stale rather than fresh", () => {
+    render(<WhyNow snapshot={{ ...snapshot, sampledAt: "not a time" }} series={series} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
+    expect(screen.getByText(/Latest sampled base fee/)).toBeInTheDocument();
+    expect(screen.getByText(/Sample time unavailable\./)).toBeInTheDocument();
+    expect(screen.queryByText(/As of/)).toBeNull();
+  });
+
   it("answers the constraint-model questions with a matched long-window rate", () => {
     render(<WhyNow snapshot={snapshot} series={series} seriesLoading={false} liveStatus="open" networkStatus={status} listener={{ ready: true, reconnects: 0, lastError: null }} now={NOW * 1000} />);
     expect(screen.getByRole("heading", { name: "Why now?" })).toBeInTheDocument();
@@ -129,8 +209,10 @@ describe("WhyNow", () => {
   it("withholds causal claims for stale and partial data", () => {
     const partial = { ...series, points: series.points.map((point, index) => (index === 500 ? { ...point, completeness: "unknown" as const, coverage: null } : point)) };
     render(<WhyNow snapshot={snapshot} series={partial} seriesLoading={false} liveStatus="open" networkStatus={{ ...status, status: "degraded", degraded: true, degradedReasons: ["collector trails observed head"], holes: { ...status.holes, blocks: 12 } }} now={NOW * 1000 + 16_000} />);
-    expect(screen.getByText(/Latest indexed base fee/)).toBeInTheDocument();
-    expect(screen.getByText("Unavailable while the live sample is stale.")).toBeInTheDocument();
+    expect(screen.getByText(/Latest sampled base fee/)).toBeInTheDocument();
+    // Recent move and demand both say why they are withheld, in the same words.
+    expect(screen.getAllByText("Unavailable while the live sample is stale.")).toHaveLength(2);
+    expect(screen.queryByText(/No matching compute rate/)).toBeNull();
     expect(screen.getByText("Pressure source is unavailable while the live sample is stale.")).toBeInTheDocument();
     expect(screen.queryByText(/C2, the 24 h window/)).toBeNull();
     expect(screen.getByText("Building or draining is unavailable without fresh, matched demand.")).toBeInTheDocument();
@@ -165,7 +247,7 @@ describe("WhyNow", () => {
 
   it("never quotes a negative multiple of the floor", () => {
     render(<WhyNow snapshot={{ ...snapshot, multiplierBips: -10_000 }} series={series} seriesLoading={false} liveStatus="open" networkStatus={status} now={NOW * 1000} />);
-    expect(screen.getByText(/Current base fee/)).toHaveTextContent("unavailable the 0.02 gwei floor");
+    expect(screen.getByText(/Current base fee/)).toHaveTextContent("0.3997 gwei, its multiple of the 0.02 gwei floor is unavailable.");
     expect(screen.queryByText(/-1/)).toBeNull();
   });
 
