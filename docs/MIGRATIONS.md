@@ -20,7 +20,7 @@ Never repair a deployed schema by changing an older file, even when a fresh data
 
 CI has two migration-specific controls:
 
-- `Migration Immutability` runs `make migration-check` and fails when a migration file does not match its owner-reviewed checksum, is missing a checksum, is missing its opposite direction, or breaks the sequential numbering.
+- `TestReleasedMigrationsImmutable` (also `make migration-check`) runs in the `Go Test` and `Race Detection` jobs and fails when a migration file does not match its owner-reviewed checksum, is missing a checksum, is missing its opposite direction, or breaks the sequential numbering.
 - The PostgreSQL integration job installs all migrations into an empty schema, then separately installs the last production schema version and upgrades it to head. It compares columns, constraints, and indexes between both results and verifies representative production data survives.
 
 `productionRelease` and `productionSchemaVersion` in `internal/db/migration_policy_test.go` identify the upgrade baseline. After a release containing a schema migration is deployed successfully, update both constants in a focused follow-up pull request. Do not advance them before rollout, because the release candidate must continue testing the real production-to-head path.
