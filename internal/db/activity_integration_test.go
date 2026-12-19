@@ -5,6 +5,7 @@ package db
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -166,5 +167,103 @@ func TestIntegrationTicketPurchases(t *testing.T) {
 	}
 	if got, err := p.TicketTotals(ctx, testChain, 2, now); err != nil || got.Tickets != 3 {
 		t.Fatalf("after a rewind: %+v %v", got, err)
+	}
+}
+
+// TestIntegrationFillActivity checks that the activity backfill finds the newest bucket missing a
+// record and writes one only where the bucket has none and counted exactly the blocks merged.
+func TestIntegrationFillActivity(t *testing.T) {
+	p := openIntegration(t)
+	ctx := context.Background()
+	if err := p.UpsertNetwork(ctx, Network{ChainID: testChain, Name: "a", DisplayName: "A", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 9, 23, 17, 0, 0, 0, time.UTC)
+	rows := make([]Block, 0, 240)
+	for i := 0; i < 240; i++ {
+		rows = append(rows, Block{ChainID: testChain, Number: uint64(i), Hash: fmt.Sprintf("0x%x", i), TS: base.Add(time.Duration(i) * 30 * time.Second),
+			GasUsed: 1, TxCount: 1, BaseFee: WeiFromUint64(10), PricingVersion: PricingFull})
+	}
+	if err := p.FoldBuckets(ctx, FoldBlocks(rows, func(uint64) sql.NullInt64 { return sql.NullInt64{} })); err != nil {
+		t.Fatal(err)
+	}
+	gap := func(from, to, minutes time.Time) (time.Time, bool) {
+		t.Helper()
+		got, ok, err := p.NewestActivityGap(ctx, testChain, from, to, minutes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, ok
+	}
+	end := base.Add(2 * time.Hour)
+	if got, ok := gap(base, end, base); !ok || !got.Equal(base.Add(time.Hour+59*time.Minute)) {
+		t.Fatalf("newest gap %v %t", got, ok)
+	}
+	// Minutes before the cutoff do not count: the newest gap is then the last quarter.
+	if got, ok := gap(base, end, end); !ok || !got.Equal(base.Add(time.Hour+45*time.Minute)) {
+		t.Fatalf("newest gap without minutes %v %t", got, ok)
+	}
+
+	second := base.Add(time.Hour)
+	fills := []ActivityFill{
+		{Start: second, Blocks: 120, Activity: tippedRecord(1)},
+		{Start: base, Blocks: 119, Activity: tippedRecord(2)},
+	}
+	if err := p.FillActivity(ctx, testChain, Resolution1h, fills); err != nil {
+		t.Fatal(err)
+	}
+	hours, err := p.ActivityBuckets(ctx, testChain, Resolution1h, base, end)
+	if err != nil || len(hours) != 2 {
+		t.Fatalf("hours %+v %v", hours, err)
+	}
+	sameActivity(t, "a bucket counted differently", hours[0].Activity, Activity{})
+	sameActivity(t, "a matching bucket", hours[1].Activity, tippedRecord(1))
+
+	// A record already stored is never replaced, and an unknown one is never written.
+	fills = []ActivityFill{{Start: second, Blocks: 120, Activity: tippedRecord(3)}, {Start: base, Blocks: 120}}
+	if err := p.FillActivity(ctx, testChain, Resolution1h, fills); err != nil {
+		t.Fatal(err)
+	}
+	hours, err = p.ActivityBuckets(ctx, testChain, Resolution1h, base, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameActivity(t, "a stored record", hours[1].Activity, tippedRecord(1))
+	sameActivity(t, "an unknown fill", hours[0].Activity, Activity{})
+	if got, ok := gap(second, end, end); !ok || !got.Equal(second.Add(45*time.Minute)) {
+		t.Fatalf("a filled hour still counts its unfilled quarters: %v %t", got, ok)
+	}
+	if err := p.FillActivity(ctx, testChain, Resolution1h, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestIntegrationTicketBuckets checks the step alignment and the sums the history endpoint reads.
+func TestIntegrationTicketBuckets(t *testing.T) {
+	p := openIntegration(t)
+	ctx := context.Background()
+	if err := p.UpsertNetwork(ctx, Network{ChainID: testChain, Name: "a", DisplayName: "A", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 9, 24, 0, 0, 0, 0, time.UTC)
+	if err := p.InsertTicketPurchases(ctx, []TicketPurchase{
+		{ChainID: testChain, BlockNumber: 1, TxHash: "0x1", TS: day.Add(time.Hour), Buyer: "0xa", Round: 1, Price: WeiFromUint64(17_000_000), Tickets: 2},
+		{ChainID: testChain, BlockNumber: 2, TxHash: "0x2", TS: day.Add(23 * time.Hour), Buyer: "0xa", Round: 1, Price: WeiFromUint64(19_000_000), Tickets: 1},
+		{ChainID: testChain, BlockNumber: 3, TxHash: "0x3", TS: day.Add(25 * time.Hour), Buyer: "0xb", Round: 2, Price: WeiFromUint64(21_000_000), Tickets: 5},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.TicketBuckets(ctx, testChain, day, day.Add(48*time.Hour), 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !got[0].T.Equal(day) || !got[1].T.Equal(day.Add(24*time.Hour)) {
+		t.Fatalf("steps %+v", got)
+	}
+	if b := got[0]; b.Tickets != 3 || b.Buyers != 1 || b.Revenue.String() != "53000000" || b.PriceMin.String() != "17000000" || b.PriceMax.String() != "19000000" {
+		t.Fatalf("first day %+v", b)
+	}
+	if b := got[1]; b.Tickets != 5 || b.Buyers != 1 || b.Revenue.String() != "105000000" {
+		t.Fatalf("second day %+v", b)
 	}
 }

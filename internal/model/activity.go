@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/hex"
 	"strconv"
 
 	"github.com/tirante-dev/gascurve/internal/activity"
@@ -114,4 +115,95 @@ func BlockActivityOf(r *activity.Record) *BlockActivity {
 		return nil
 	}
 	return &BlockActivity{Txs: r.Txs, Failed: r.Failed, Tipped: r.Tipped, TipsWei: r.TipWei.String(), TipMax: strconv.FormatUint(r.TipMax, 10)}
+}
+
+// ActivityWindowOf describes a record, nil for an unknown one.
+func ActivityWindowOf(r *activity.Record) *ActivityWindow {
+	if r == nil {
+		return nil
+	}
+	w := &ActivityWindow{
+		Txs: r.Txs, Failed: r.Failed, Tipped: r.Tipped, TippedFailed: r.TippedFailed, Creates: r.Creates,
+		Senders: r.Senders.Count(), Tippers: r.Tippers.Count(),
+		FeesWei: r.FeeWei.String(), TipsWei: r.TipWei.String(), FailedTipsWei: r.FailedTipWei.String(), SwapTipsWei: r.SwapTipWei.String(),
+		MedianTipWei: quantile(r.TipPaid, 50), MedianFeeWei: quantile(r.FeePaid, 50),
+	}
+	if r.Tipped > 0 {
+		at := func(p uint64) string {
+			v, _ := r.TipPrice.Quantile(p)
+			return strconv.FormatUint(min(v, r.TipMax), 10)
+		}
+		w.TipPrice = &TipPrice{P25: at(25), P50: at(50), P75: at(75), P90: at(90), P99: at(99), Max: strconv.FormatUint(r.TipMax, 10)}
+	}
+	return w
+}
+
+func quantile(h activity.Hist, p uint64) *string {
+	v, ok := h.Quantile(p)
+	if !ok {
+		return nil
+	}
+	s := strconv.FormatUint(v, 10)
+	return &s
+}
+
+// TopContracts lists up to n leaders by tips received, stopping at the first that received none.
+func TopContracts(r *activity.Record, n int) []ContractActivity {
+	out := []ContractActivity{}
+	if r == nil {
+		return out
+	}
+	for _, c := range r.TopByTips(n) {
+		if c.TipWei.Sign() == 0 {
+			break
+		}
+		m := ContractActivity{Txs: c.Txs, Tipped: c.Tipped, GasUsed: c.Gas, TipsWei: c.TipWei.String()}
+		if c.Address != (activity.Address{}) {
+			a := "0x" + hex.EncodeToString(c.Address[:])
+			m.Address = &a
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// ActivitySeries is the activity history of a range. Totals and TopContracts cover the points whose
+// activity is known, KnownBlocks of Blocks, so a range with gaps reads as partial rather than low.
+type ActivitySeries struct {
+	Range        string             `json:"range"`
+	Resolution   string             `json:"resolution"`
+	Step         int64              `json:"step"`
+	Start        int64              `json:"start"`
+	End          int64              `json:"end"`
+	Points       []ActivityPoint    `json:"points"`
+	Total        *ActivityWindow    `json:"total"`
+	Blocks       int64              `json:"blocks"`
+	KnownBlocks  int64              `json:"knownBlocks"`
+	TopContracts []ContractActivity `json:"topContracts"`
+	// FastFeed is null on a chain without a ticket contract.
+	FastFeed *TicketSeries `json:"fastFeed"`
+}
+
+// ActivityPoint is one step. Activity is null when a block in it has no aggregated receipts.
+type ActivityPoint struct {
+	T        int64           `json:"t"`
+	Blocks   int64           `json:"blocks"`
+	Activity *ActivityWindow `json:"activity"`
+}
+
+// TicketSeries is the Fast Feed sales of a range, one point per step with a sale.
+type TicketSeries struct {
+	Token    string        `json:"token"`
+	Decimals int           `json:"decimals"`
+	Points   []TicketPoint `json:"points"`
+}
+
+// TicketPoint is the sales of one step, in the smallest unit of the token.
+type TicketPoint struct {
+	T        int64  `json:"t"`
+	Tickets  uint64 `json:"tickets"`
+	Buyers   uint64 `json:"buyers"`
+	Revenue  string `json:"revenue"`
+	PriceMin string `json:"priceMin"`
+	PriceMax string `json:"priceMax"`
 }

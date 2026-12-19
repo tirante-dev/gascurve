@@ -81,7 +81,9 @@ type fakeRPC struct {
 	// answer with the wrong blocks.
 	noHeaders   bool
 	headerShift uint64
-	sampledAt   time.Time
+	// badHeaders fails any HeadersByNumbers batch holding one of these blocks.
+	badHeaders map[uint64]bool
+	sampledAt  time.Time
 	// spacing, when set, is the seconds between blocks instead of one every tenth of a second.
 	spacing uint64
 	// posterGasCalls records the block numbers of each ReceiptsByNumbers
@@ -298,6 +300,11 @@ func (f *fakeRPC) HeadersByNumbers(ctx context.Context, numbers []uint64) ([]nit
 	f.headerCalls = append(f.headerCalls, append([]uint64(nil), numbers...))
 	if f.noHeaders {
 		return nil, nil
+	}
+	for _, n := range numbers {
+		if f.badHeaders[n] {
+			return nil, fmt.Errorf("block %d: %w", n, errRPC)
+		}
 	}
 	out := make([]nitro.Header, 0, len(numbers))
 	for _, n := range numbers {

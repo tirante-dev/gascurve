@@ -19,6 +19,8 @@ import {
   type LegacyState,
 } from "@/lib/pricer";
 import type {
+  ActivityRange,
+  ActivitySeries,
   BatchResolution,
   BatchSeries,
   BlockPoint,
@@ -35,7 +37,7 @@ import type {
   SeriesPoint,
   SeriesRange,
 } from "@/types";
-import { mockActivity, mockBlockActivity, mockFastFeed } from "./activity";
+import { mockActivity, mockActivitySeries, mockBlockActivity, mockFastFeed } from "./activity";
 import type { DemandProfile, MockNetworkDef } from "./defs";
 
 export type WorldRecord = {
@@ -915,6 +917,11 @@ export class MockWorld {
     }
     const history = sets.map((_, i) => this.constraintSet(i));
     return { current: history[history.length - 1], history };
+  }
+
+  /** Tips and Fast Feed sales over a range, fixed per step so a refetch draws the same history. */
+  activitySeries(range: ActivityRange, now: number): ActivitySeries {
+    return mockActivitySeries(range, now, (i) => hash01(this.def.chainId, i));
   }
 
   series(range: SeriesRange, now: number): Series {

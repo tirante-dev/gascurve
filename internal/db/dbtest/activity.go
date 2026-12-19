@@ -59,6 +59,48 @@ func (m *MemStore) ActivityBuckets(_ context.Context, chainID uint64, resolution
 	return out, nil
 }
 
+func (m *MemStore) NewestActivityGap(_ context.Context, chainID uint64, from, to, minutesFrom time.Time) (time.Time, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("NewestActivityGap"); err != nil {
+		return time.Time{}, false, err
+	}
+	var newest time.Time
+	found := false
+	for _, b := range m.BucketRows {
+		if b.ChainID != chainID || b.Blocks <= 0 || b.Activity.Record != nil || b.BucketStart.Before(from) || !b.BucketStart.Before(to) {
+			continue
+		}
+		if b.Resolution == db.Resolution1m && b.BucketStart.Before(minutesFrom) {
+			continue
+		}
+		if !found || b.BucketStart.After(newest) {
+			newest, found = b.BucketStart.UTC(), true
+		}
+	}
+	return newest, found, nil
+}
+
+func (m *MemStore) FillActivity(_ context.Context, chainID uint64, resolution string, fills []db.ActivityFill) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("FillActivity"); err != nil {
+		return err
+	}
+	for _, f := range fills {
+		if f.Activity.Record == nil {
+			continue
+		}
+		for k, b := range m.BucketRows {
+			if b.ChainID == chainID && b.Resolution == resolution && b.BucketStart.Equal(f.Start) && b.Blocks == f.Blocks && b.Activity.Record == nil {
+				b.Activity = f.Activity
+				m.BucketRows[k] = b
+			}
+		}
+	}
+	return nil
+}
+
 func (m *MemStore) PruneMinuteActivity(_ context.Context, chainID uint64, before time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -115,5 +157,42 @@ func (m *MemStore) TicketTotals(_ context.Context, chainID, round uint64, since 
 		}
 	}
 	out.Buyers = uint64(len(buyers))
+	return out, nil
+}
+
+func (m *MemStore) TicketBuckets(_ context.Context, chainID uint64, from, to time.Time, step time.Duration) ([]db.TicketBucket, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("TicketBuckets"); err != nil {
+		return nil, err
+	}
+	steps := map[time.Time]*db.TicketBucket{}
+	buyers := map[time.Time]map[string]bool{}
+	for _, r := range m.TicketRows {
+		if r.ChainID != chainID || r.TS.Before(from) || !r.TS.Before(to) {
+			continue
+		}
+		t := time.Unix(r.TS.Unix()/int64(step/time.Second)*int64(step/time.Second), 0).UTC()
+		b := steps[t]
+		if b == nil {
+			b = &db.TicketBucket{T: t, Revenue: db.NewWei(nil), PriceMin: db.NewWei(new(big.Int).Set(r.Price.BigInt())), PriceMax: db.NewWei(new(big.Int).Set(r.Price.BigInt()))}
+			steps[t], buyers[t] = b, map[string]bool{}
+		}
+		b.Tickets += r.Tickets
+		b.Revenue.Add(b.Revenue.Int, new(big.Int).Mul(r.Price.BigInt(), new(big.Int).SetUint64(r.Tickets)))
+		if r.Price.BigInt().Cmp(b.PriceMin.BigInt()) < 0 {
+			b.PriceMin = db.NewWei(new(big.Int).Set(r.Price.BigInt()))
+		}
+		if r.Price.BigInt().Cmp(b.PriceMax.BigInt()) > 0 {
+			b.PriceMax = db.NewWei(new(big.Int).Set(r.Price.BigInt()))
+		}
+		buyers[t][r.Buyer] = true
+	}
+	out := make([]db.TicketBucket, 0, len(steps))
+	for t, b := range steps {
+		b.Buyers = uint64(len(buyers[t]))
+		out = append(out, *b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].T.Before(out[j].T) })
 	return out, nil
 }

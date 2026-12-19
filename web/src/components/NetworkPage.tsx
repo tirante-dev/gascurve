@@ -21,6 +21,7 @@ import { NetworkSwitcher } from "./NetworkSwitcher";
 import { OwnerActionTimeline } from "./OwnerActionTimeline";
 import { HowItWorksLink, PageHeader } from "./PageHeader";
 import { PricerEquation } from "./PricerEquation";
+import { PgaHistory } from "./PgaHistory";
 import { PriorityFees } from "./PriorityFees";
 import { Prose, Section } from "./primitives";
 import { SeriesCharts } from "./SeriesCharts";
@@ -183,6 +184,7 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
         </div>
 
         <PriorityFees snapshot={snapshot} blocks={live.recentBlocks} explorerUrl={info?.explorerUrl} />
+        <PgaHistory network={name} collectTips={snapshot?.activity?.collectTips ?? null} ethUsd={snapshot?.ethUsd ?? null} nowMs={snapshot ? Date.parse(snapshot.sampledAt) : 0} explorerUrl={info?.explorerUrl} />
 
         <Section id="pricer" title="The pricer, live">
           <ParameterChangeNotice action={changed} />

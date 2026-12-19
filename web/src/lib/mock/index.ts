@@ -2,6 +2,7 @@
 // Only reachable when NEXT_PUBLIC_USE_MOCK_DATA=true (see src/lib/api/core.ts).
 
 import { ApiError, type QueryValue } from "@/lib/api/core";
+import { isActivityRange } from "@/lib/api/activity";
 import { isSeriesRange } from "@/lib/api/series";
 import type { SeriesRange, StatusResponse } from "@/types";
 import { MOCK_NETWORKS } from "./defs";
@@ -71,6 +72,11 @@ export async function mockRequest<T>(path: string, query?: Record<string, QueryV
     }
     case "series":
       return world.series(rangeFrom(query), now) as T;
+    case "activity": {
+      const range = String(query?.range ?? "24h");
+      if (!isActivityRange(range)) throw new ApiError(400, "bad_request", `unknown range ${range}`);
+      return world.activitySeries(range, now) as T;
+    }
     case "constraints":
       return world.constraintsResponse() as T;
     case "owner-actions":

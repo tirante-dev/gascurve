@@ -160,6 +160,37 @@ export type FastFeed = {
   totals: { tickets: number; buyers: number; revenue: string; dayRevenue: string } | null;
 };
 
+/** The ranges /activity serves, each read at one bucket resolution and merged into its step. */
+export type ActivityRange = "1h" | "24h" | "7d" | "30d" | "90d";
+
+/** One step of activity history. `activity` is null when a block in the step has no aggregated receipts. */
+export type ActivityPoint = { t: number; blocks: number; activity: ActivityWindow | null };
+
+/** Fast Feed sales of one step, in the smallest unit of the token. Steps with no sale are left out. */
+export type TicketPoint = { t: number; tickets: number; buyers: number; revenue: string; priceMin: string; priceMax: string };
+
+export type TicketSeries = { token: string; decimals: number; points: TicketPoint[] };
+
+/**
+ * The activity history of a range. `total` and `topContracts` cover the known steps only, `knownBlocks`
+ * of `blocks`, so a range with gaps reads as partial rather than low.
+ */
+export type ActivitySeries = {
+  range: ActivityRange;
+  resolution: string;
+  /** Seconds per point. */
+  step: number;
+  start: number;
+  end: number;
+  points: ActivityPoint[];
+  total: ActivityWindow | null;
+  blocks: number;
+  knownBlocks: number;
+  topContracts: ContractActivity[];
+  /** Null on a chain without a ticket contract, or before the collector has described it. */
+  fastFeed: TicketSeries | null;
+};
+
 export type BlockActivity = { txs: number; failed: number; tipped: number; tipsWei: string; /** Highest tip, wei per gas. */ tipMax: string };
 
 export type BlockPoint = {

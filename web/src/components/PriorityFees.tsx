@@ -78,7 +78,7 @@ const TipChart = memo(function TipChart({ bars }: { bars: TipBar[] }) {
   );
 });
 
-function Usd({ wei, ethUsd, nowMs }: { wei: string; ethUsd: EthUsd | null; nowMs: number }) {
+export function Usd({ wei, ethUsd, nowMs }: { wei: string; ethUsd: EthUsd | null; nowMs: number }) {
   const math = usdMath(weiToEthNumber(wei), ethUsd, nowMs);
   if (!math) return null;
   return (
@@ -89,7 +89,8 @@ function Usd({ wei, ethUsd, nowMs }: { wei: string; ethUsd: EthUsd | null; nowMs
   );
 }
 
-function TopContracts({ contracts, hour, explorerUrl }: { contracts: ContractActivity[]; hour: ActivityWindow; explorerUrl?: string }) {
+/** The leaders by tips over a window, each as a share of what the whole window paid. */
+export function TopContracts({ contracts, total, explorerUrl }: { contracts: ContractActivity[]; total: ActivityWindow; explorerUrl?: string }) {
   if (contracts.length === 0) return null;
   return (
     <table className="mt-4 w-full text-xs sm:text-sm">
@@ -120,7 +121,7 @@ function TopContracts({ contracts, hour, explorerUrl }: { contracts: ContractAct
               {formatInteger(c.tipped)} of {formatInteger(c.txs)}
             </td>
             <td className="num py-1 pl-3 text-right text-ink">{formatEth(c.tipsWei, { unit: false })}</td>
-            <td className="num py-1 pl-3 text-right text-ink-2">{shareOf(c.tipsWei, hour.tipsWei)}</td>
+            <td className="num py-1 pl-3 text-right text-ink-2">{shareOf(c.tipsWei, total.tipsWei)}</td>
           </tr>
         ))}
       </tbody>
@@ -203,7 +204,7 @@ export function PriorityFees({ snapshot, blocks, explorerUrl }: { snapshot: Live
               </>
             )}
           </div>
-          {off ? null : <TopContracts contracts={activity.topContracts} hour={hour} explorerUrl={explorerUrl} />}
+          {off ? null : <TopContracts contracts={activity.topContracts} total={hour} explorerUrl={explorerUrl} />}
         </Card>
       ) : null}
       {snapshot.fastFeed ? (

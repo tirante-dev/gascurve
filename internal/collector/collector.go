@@ -207,6 +207,11 @@ type Follower struct {
 	ownerScanDeferrals atomic.Uint64
 	// ticketScanDeferrals is the same count for the Fast Feed purchase scan.
 	ticketScanDeferrals atomic.Uint64
+	// activityDeferrals is the same count for the activity backfill.
+	activityDeferrals atomic.Uint64
+	// activityHour is the hour the activity backfill is part way through. Only the history goroutine
+	// touches it, and only memory holds it: a restart reads the hour again from its top.
+	activityHour *activityHour
 
 	mu          sync.Mutex
 	initialized bool
