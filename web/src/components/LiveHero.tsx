@@ -48,7 +48,6 @@ import {
   weiToGweiNumber,
 } from "@/utils/format";
 import { chartView } from "@/lib/chartViews";
-import { LIVE_STALE_AFTER_SECONDS } from "@/lib/diagnosis";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { ChartReadout, type ReadoutGroup } from "./ChartReadout";
 import { EnlargeLink } from "./ChartActions";
@@ -66,7 +65,7 @@ export { SWAP_GAS, TRANSFER_GAS };
  * chain: "since last block" would otherwise keep counting up and read as a
  * stall on the chain's side.
  */
-export const COLLECTOR_LAG_S = LIVE_STALE_AFTER_SECONDS;
+export const COLLECTOR_LAG_S = 5;
 
 /** Seconds between the collector's sample and the wall clock `nowMs`; null when either time is unreadable. */
 export function sampleAge(sampledAt: string, nowMs: number): number | null {
