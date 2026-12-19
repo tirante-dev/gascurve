@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.8.0](https://github.com/tirante-dev/gascurve/compare/v1.7.0...v1.8.0) (2026-12-19)
+
+
+### Features
+
+* backfill PGA activity history and add historical tip views ([#222](https://github.com/tirante-dev/gascurve/issues/222)) ([35b4b3c](https://github.com/tirante-dev/gascurve/commit/35b4b3ca3a94437e41b46ef98a62ada912a29ad1))
+* **web:** remove the Why now box and the section links nav ([#220](https://github.com/tirante-dev/gascurve/issues/220)) ([b0832bd](https://github.com/tirante-dev/gascurve/commit/b0832bd9c4412347f473cec298415547fc10a24e))
+
 ## [1.7.0](https://github.com/tirante-dev/gascurve/compare/v1.6.3...v1.7.0) (2026-12-19)
 
 
