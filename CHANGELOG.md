@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/tirante-dev/gascurve/compare/v1.8.0...v1.9.0) (2026-12-19)
+
+
+### Features
+
+* **web:** split the network page into an overview and drill-down tabs ([#227](https://github.com/tirante-dev/gascurve/issues/227)) ([3c061f4](https://github.com/tirante-dev/gascurve/commit/3c061f4864ecf249128f58e9339bebb6ee3ede0e))
+
 ## [1.8.0](https://github.com/tirante-dev/gascurve/compare/v1.7.0...v1.8.0) (2026-12-19)
 
 
