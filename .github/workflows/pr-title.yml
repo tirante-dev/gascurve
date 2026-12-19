@@ -7,9 +7,8 @@ on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+# No concurrency group: bots send edited and synchronize together, and a
+# cancelled duplicate run shows on the PR as a failed check.
 
 permissions:
   pull-requests: read
