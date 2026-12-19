@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.7.0](https://github.com/tirante-dev/gascurve/compare/v1.6.3...v1.7.0) (2026-12-19)
+
+
+### Features
+
+* live priority fees, activity and Fast Feed ([#209](https://github.com/tirante-dev/gascurve/issues/209)) ([d83f794](https://github.com/tirante-dev/gascurve/commit/d83f7944c0bcbda7cd797326f812dcf7775a383f))
+
+
+### Bug Fixes
+
+* **build:** clear new Go and Alpine advisories failing CI ([#210](https://github.com/tirante-dev/gascurve/issues/210)) ([c0e9bbc](https://github.com/tirante-dev/gascurve/commit/c0e9bbc62b4bbd861b3a88b8c64fbacfa4c3deb5))
+* point Robinhood explorer links at Robinscan and the testnet Blockscout ([#168](https://github.com/tirante-dev/gascurve/issues/168)) ([79b3be4](https://github.com/tirante-dev/gascurve/commit/79b3be44568a95c50844d3adc96decdaf33ffca5))
+* **web:** address P0 product trust audit ([#95](https://github.com/tirante-dev/gascurve/issues/95)) ([8f0bfb5](https://github.com/tirante-dev/gascurve/commit/8f0bfb5c670530298c2e7a87d824010ea5c39ecf))
+
+
+### Dependencies
+
+* bump golang.org/x/crypto from 0.58.0 to 0.59.0 in the go-minor-patch group ([#189](https://github.com/tirante-dev/gascurve/issues/189)) ([92d41a3](https://github.com/tirante-dev/gascurve/commit/92d41a3792f3e8bbabc1d9efacad50fbf21bc8d8))
+* bump peter-evans/create-pull-request from 8.1.2 to 8.1.3 in the actions-minor-patch group ([#193](https://github.com/tirante-dev/gascurve/issues/193)) ([d00115b](https://github.com/tirante-dev/gascurve/commit/d00115bf7f03fc355ebaeef3f8425f3fcd1294d9))
+* bump the actions-minor-patch group across 1 directory with 6 updates ([#213](https://github.com/tirante-dev/gascurve/issues/213)) ([bb51cf0](https://github.com/tirante-dev/gascurve/commit/bb51cf0bb5b4cdb0506a5599b603a6ff8fa1a733))
+* bump the go-minor-patch group across 1 directory with 2 updates ([#206](https://github.com/tirante-dev/gascurve/issues/206)) ([240b18c](https://github.com/tirante-dev/gascurve/commit/240b18cedf2009fdf2a0c82a4ae4c78526a9c6f5))
+* **deps-dev:** bump @testing-library/jest-dom from 7.0.1 to 8.0.0 in /web ([#195](https://github.com/tirante-dev/gascurve/issues/195)) ([cffd15d](https://github.com/tirante-dev/gascurve/commit/cffd15da9d85dbd14fbd3b7fc6be88593a8918d0))
+* **deps-dev:** bump @types/react from 19.3.0 to 19.3.3 in /web in the react group ([#198](https://github.com/tirante-dev/gascurve/issues/198)) ([29777d1](https://github.com/tirante-dev/gascurve/commit/29777d175375835b2685f00b079565ae9565ecd7))
+* **deps-dev:** bump cross-spawn from 7.0.6 to 7.1.2 in /web ([#205](https://github.com/tirante-dev/gascurve/issues/205)) ([c1bb9f3](https://github.com/tirante-dev/gascurve/commit/c1bb9f3936334a2b5efe81f19f9a9f3cd22a10b4))
+* **deps-dev:** bump jsdom from 30.1.3 to 31.0.1 in /web ([#192](https://github.com/tirante-dev/gascurve/issues/192)) ([edf6470](https://github.com/tirante-dev/gascurve/commit/edf6470dcf2059134aec22b4f73c834317736901))
+* **deps-dev:** bump semver from 7.8.5 to 7.8.6 in /web ([#211](https://github.com/tirante-dev/gascurve/issues/211)) ([e02f1ca](https://github.com/tirante-dev/gascurve/commit/e02f1ca2e16ad9a1668d78b9e16b7829a1c095f3))
+* **deps:** bump minimatch and typescript-eslint in /web ([#214](https://github.com/tirante-dev/gascurve/issues/214)) ([2000e36](https://github.com/tirante-dev/gascurve/commit/2000e3631cedb8686fa1115f00247290f8cb8ad0))
+* **deps:** bump the web-minor-patch group across 1 directory with 9 updates ([#217](https://github.com/tirante-dev/gascurve/issues/217)) ([d58c59d](https://github.com/tirante-dev/gascurve/commit/d58c59d6498489cec1910c7177bac1e0aeba7dc3))
+* **deps:** bump the web-minor-patch group in /web with 5 updates ([#191](https://github.com/tirante-dev/gascurve/issues/191)) ([6197e9d](https://github.com/tirante-dev/gascurve/commit/6197e9d59863c210dcd7312499e581ec982a032d))
+* **deps:** bump the web-minor-patch group in /web with 5 updates ([#194](https://github.com/tirante-dev/gascurve/issues/194)) ([4b72ad0](https://github.com/tirante-dev/gascurve/commit/4b72ad083e44479624358481ca8c3b9857a8296a))
+
 ## [1.6.3](https://github.com/tirante-dev/gascurve/compare/v1.6.2...v1.6.3) (2026-11-12)
 
 
