@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.2](https://github.com/tirante-dev/gascurve/compare/gascurve-chart-v0.7.1...gascurve-chart-v0.7.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **helm:** update chart app version to 1.7.0 ([#219](https://github.com/tirante-dev/gascurve/issues/219)) ([ba7f930](https://github.com/tirante-dev/gascurve/commit/ba7f9301bdda6e5dbe1862d57e2323cce3a3249d))
+* point Robinhood explorer links at Robinscan and the testnet Blockscout ([#168](https://github.com/tirante-dev/gascurve/issues/168)) ([79b3be4](https://github.com/tirante-dev/gascurve/commit/79b3be44568a95c50844d3adc96decdaf33ffca5))
+
 ## [0.7.1](https://github.com/tirante-dev/gascurve/compare/gascurve-chart-v0.7.0...gascurve-chart-v0.7.1) (2026-11-12)
 
 
