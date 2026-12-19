@@ -1,8 +1,11 @@
 name: PR Title (Conventional Commits)
 
+# pull_request, not pull_request_target: GitHub now refuses to start
+# pull_request_target on public repositories without an Actions policy, and
+# the check only reads the title from the event payload.
 on:
-  pull_request_target:
-    types: [opened, edited, synchronize]
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
