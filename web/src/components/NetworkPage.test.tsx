@@ -58,11 +58,9 @@ vi.mock("@/hooks/useApi", () => ({
 }));
 let seriesData: Series | null = null;
 const seriesRefreshMock = vi.fn();
-const seriesRanges: (string | null)[] = [];
 vi.mock("@/hooks/useSeries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useSeries")>()),
   useSeries: (_network: string | null, range: string | null) => {
-    seriesRanges.push(range);
     return { ...emptyApi, data: seriesData, refresh: () => seriesRefreshMock(range) };
   },
 }));
@@ -88,7 +86,6 @@ describe("NetworkPage with a chain-id route", () => {
     liveOwnerActions = [];
     refreshMock.mockReset();
     seriesRefreshMock.mockReset();
-    seriesRanges.length = 0;
     apiOptions.clear();
     statusData = null;
   });
@@ -98,10 +95,7 @@ describe("NetworkPage with a chain-id route", () => {
     statusData = { version: "test", status: "healthy", networks: [statusEntry("sepolia", 11155111, "disabled")] };
     render(<NetworkPage network="sepolia" />);
     expect(screen.getByText(/so the api serves no live data or history for it/)).toHaveTextContent("Collection is disabled for sepolia, so the api serves no live data or history for it. Pick another network from the list above.");
-    // Why now and the footer find it through /status too.
-    expect(screen.getByText(/Collection is disabled for this network\./)).toBeInTheDocument();
     expect(screen.queryByText(/does not know a network called/)).toBeNull();
-    expect(screen.getByText("Collection disabled")).toBeInTheDocument();
   });
 
   it("revalidates the owner-action list on an interval and again on every reorg", () => {
@@ -124,28 +118,6 @@ describe("NetworkPage with a chain-id route", () => {
     expect(refreshMock).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps Why now on a 24 h series of its own whatever the history shows, and refreshes both on an owner action", async () => {
-    routeParams = { network: "robinhood" };
-    const action = (block: number): OwnerAction => ({ block, at: "2026-09-06T07:20:00Z", txHash: `0x${block}`, method: "setMinimumL2BaseFee", selector: "0xcc0d556a", args: {} });
-    const { rerender } = render(<NetworkPage network="robinhood" />);
-    // A state of its own, so a range switch never hands Why now the history's empty slot. The request
-    // itself is still shared while both ask for 24 h.
-    expect(seriesRanges.slice(0, 2)).toEqual(["24h", "24h"]);
-    liveOwnerActions = [action(1_300)];
-    rerender(<NetworkPage network="robinhood" />);
-    expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "24h")).toHaveLength(2);
-    seriesRefreshMock.mockReset();
-    await userEvent.click(within(screen.getByRole("group", { name: "History range" })).getByRole("button", { name: "1h" }));
-    seriesRanges.length = 0;
-    rerender(<NetworkPage network="robinhood" />);
-    expect(seriesRanges.slice(0, 2)).toEqual(["1h", "24h"]);
-    liveOwnerActions = [action(1_301), ...liveOwnerActions];
-    rerender(<NetworkPage network="robinhood" />);
-    // The history's own 1 h range and the 24 h series behind Why now are both refetched.
-    expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "1h")).toHaveLength(1);
-    expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "24h")).toHaveLength(1);
-  });
-
   it("says the parameters changed when a pricing call arrives, and refetches the range that call redefined", () => {
     routeParams = { network: "robinhood" };
     const action = (block: number, method: string): OwnerAction => ({ block, at: "2026-09-06T07:20:00Z", txHash: `0x${block}`, method, selector: "0xcc0d556a", args: {} });
@@ -157,8 +129,8 @@ describe("NetworkPage with a chain-id route", () => {
     liveOwnerActions = [action(1_233, "setMinimumL2BaseFee")];
     rerender(<NetworkPage network="robinhood" />);
     expect(screen.queryByText(/Parameters changed at block/)).toBeNull();
-    // The history section, the hero, and the 24 h series behind Why now.
-    expect(seriesRefreshMock).toHaveBeenCalledTimes(3);
+    // The history section and the hero.
+    expect(seriesRefreshMock).toHaveBeenCalledTimes(2);
     liveOwnerActions = [action(1_234, "setGasPricingConstraints"), ...liveOwnerActions];
     rerender(<NetworkPage network="robinhood" />);
     const notice = screen.getByText(/Parameters changed at block/);
@@ -166,9 +138,9 @@ describe("NetworkPage with a chain-id route", () => {
     expect(notice).toHaveTextContent("setGasPricingConstraints");
     expect(within(notice).getByRole("link", { name: "See the owner actions." })).toHaveAttribute("href", "#owner");
     // The 30d and all-time ranges never refetch on their own, so the socket is what refreshes them.
-    expect(seriesRefreshMock).toHaveBeenCalledTimes(6);
+    expect(seriesRefreshMock).toHaveBeenCalledTimes(4);
     rerender(<NetworkPage network="robinhood" />);
-    expect(seriesRefreshMock).toHaveBeenCalledTimes(6);
+    expect(seriesRefreshMock).toHaveBeenCalledTimes(4);
   });
 
   it("lets every heading stand alone, with no section description under it", () => {
@@ -179,7 +151,7 @@ describe("NetworkPage with a chain-id route", () => {
     }
     expect(screen.getByRole("heading", { name: "Robinhood Chain gas pricing", level: 1 })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Skip to content" })).toHaveAttribute("href", "#main-content");
-    expect(screen.getByRole("navigation", { name: "Dashboard sections" })).toContainElement(screen.getByRole("link", { name: "Why now" }));
+    expect(screen.queryByRole("navigation", { name: "Dashboard sections" })).toBeNull();
     expect(screen.queryByText(/The base fee right now, the floor it sits on/)).toBeNull();
     expect(screen.queryByText(/One card per constraint/)).toBeNull();
     expect(screen.queryByText(/Base fee, the split of x across constraints/)).toBeNull();
@@ -188,7 +160,7 @@ describe("NetworkPage with a chain-id route", () => {
     expect(screen.queryByText(/Parameter changes decoded from OwnerActs logs/)).toBeNull();
   });
 
-  it("skips the header and continues through the compact section navigator by keyboard", async () => {
+  it("skips the header to the main content by keyboard", async () => {
     routeParams = { network: "robinhood" };
     const user = userEvent.setup();
     render(<NetworkPage network="robinhood" />);
@@ -198,8 +170,6 @@ describe("NetworkPage with a chain-id route", () => {
     expect(skip).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(document.getElementById("main-content")).toHaveFocus();
-    await user.tab();
-    expect(screen.getByRole("link", { name: "Why now" })).toHaveFocus();
   });
 
   it("keeps a one-paragraph lead-in on the fee section and links to the network's explainer from it and from the header", () => {
