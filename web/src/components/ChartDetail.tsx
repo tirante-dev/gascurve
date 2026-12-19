@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useApi } from "@/hooks/useApi";
 import { useNetworkLive } from "@/hooks/useNetworkLive";
 import { useRefreshOnOwnerAction, useSeries } from "@/hooks/useSeries";
@@ -19,7 +19,8 @@ import {
   resolveConstraint,
 } from "@/lib/chartViews";
 import { emptyRangeNote } from "@/lib/gaps";
-import { heroSpan, type HeroRange } from "@/lib/hero";
+import { heroRange, heroRangeOnServer, heroSpan, subscribeHeroRange, type HeroRange } from "@/lib/hero";
+import { historyRange } from "@/lib/pages";
 import { SAWTOOTH_WINDOW_S } from "@/lib/smoothing";
 import type { ApiState } from "@/hooks/useApi";
 import type { LiveSnapshot, PricerModel, Series, SeriesRange } from "@/types";
@@ -166,6 +167,10 @@ export function ChartDetail({ network, chart }: { network: string; chart: string
   const rawRange = searchParams.get("range");
   const rawConstraint = searchParams.get("constraint");
   const range = view === null ? null : resolveChartRange(view, rawRange);
+  // Back to the page at a range named here, unless the page's own control already shows it (Live
+  // reads as 1h on a bucketed chart, and would otherwise come back as 1h).
+  const shared = useSyncExternalStore(subscribeHeroRange, heroRange, heroRangeOnServer);
+  const backRange = rawRange && range !== null && range !== shared && range !== historyRange(shared) ? range : null;
 
   // A socket only for a chart that draws the feed. The registry already says
   // which charts those are, and a page of bucketed history that held a
@@ -302,7 +307,7 @@ export function ChartDetail({ network, chart }: { network: string; chart: string
   return (
     <div className="mx-auto max-w-page px-4 pb-12 sm:px-6">
       <PageHeader name={network} info={info}>
-        <Link href={view === null ? `/${encodeURIComponent(network)}` : chartBackHref(network, view)} className="vw-control inline-flex items-center gap-1.5 px-3 py-1 text-sm text-ink-2 hover:text-ink">
+        <Link href={view === null ? `/${encodeURIComponent(network)}` : chartBackHref(network, view, backRange)} className="vw-control inline-flex items-center gap-1.5 px-3 py-1 text-sm text-ink-2 hover:text-ink">
           <MinimizeIcon className="h-3.5 w-3.5" />
           Back to the dashboard
         </Link>

@@ -280,6 +280,7 @@ type Store interface {
 	SetActivity(ctx context.Context, chainID uint64, blocks []Block) error
 	BlockActivity(ctx context.Context, chainID uint64, after, through time.Time) ([]Activity, error)
 	ActivityBuckets(ctx context.Context, chainID uint64, resolution string, from, to time.Time) ([]ActivityBucket, error)
+	FirstBucket(ctx context.Context, chainID uint64, resolution string) (time.Time, bool, error)
 	// NewestActivityGap counts a 1m bucket only from minutesFrom on.
 	NewestActivityGap(ctx context.Context, chainID uint64, from, to, minutesFrom time.Time) (time.Time, bool, error)
 	// FillActivity writes only onto buckets with no activity and exactly the blocks counted.

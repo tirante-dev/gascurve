@@ -44,17 +44,24 @@ type seriesRange struct {
 
 // Range names.
 const (
-	rangeHour  = "1h"
-	rangeDay   = "24h"
-	rangeMonth = "30d"
-	rangeAll   = "all"
+	rangeHour    = "1h"
+	rangeDay     = "24h"
+	rangeWeek    = "7d"
+	rangeMonth   = "30d"
+	rangeQuarter = "90d"
+	rangeAll     = "all"
 )
 
+// rangeNames is every range both /series and /activity accept, as the bad_request message lists them.
+const rangeNames = "1h, 24h, 7d, 30d, 90d, all"
+
 var ranges = map[string]seriesRange{
-	rangeHour:  {name: rangeHour, duration: time.Hour, resolution: "", cache: cacheHour, batchStep: 0, batchResolution: "batch", l1Step: time.Second, spreadUnit: time.Second},
-	rangeDay:   {name: rangeDay, duration: 24 * time.Hour, resolution: db.Resolution1m, cache: cacheHistory, batchStep: time.Minute, batchResolution: db.Resolution1m, l1Step: time.Minute, spreadUnit: time.Second},
-	rangeMonth: {name: rangeMonth, duration: 30 * 24 * time.Hour, resolution: db.Resolution15m, cache: cacheHistory, batchStep: 15 * time.Minute, batchResolution: db.Resolution15m, l1Step: 15 * time.Minute, spreadUnit: time.Minute},
-	rangeAll:   {name: rangeAll, duration: 0, resolution: db.Resolution1h, cache: cacheHistory, batchStep: time.Hour, batchResolution: db.Resolution1h, l1Step: time.Hour, spreadUnit: 15 * time.Minute},
+	rangeHour:    {name: rangeHour, duration: time.Hour, resolution: "", cache: cacheHour, batchStep: 0, batchResolution: "batch", l1Step: time.Second, spreadUnit: time.Second},
+	rangeDay:     {name: rangeDay, duration: 24 * time.Hour, resolution: db.Resolution1m, cache: cacheHistory, batchStep: time.Minute, batchResolution: db.Resolution1m, l1Step: time.Minute, spreadUnit: time.Second},
+	rangeWeek:    {name: rangeWeek, duration: 7 * 24 * time.Hour, resolution: db.Resolution15m, cache: cacheHistory, batchStep: 15 * time.Minute, batchResolution: db.Resolution15m, l1Step: 15 * time.Minute, spreadUnit: time.Minute},
+	rangeMonth:   {name: rangeMonth, duration: 30 * 24 * time.Hour, resolution: db.Resolution15m, cache: cacheHistory, batchStep: 15 * time.Minute, batchResolution: db.Resolution15m, l1Step: 15 * time.Minute, spreadUnit: time.Minute},
+	rangeQuarter: {name: rangeQuarter, duration: 90 * 24 * time.Hour, resolution: db.Resolution1h, cache: cacheHistory, batchStep: time.Hour, batchResolution: db.Resolution1h, l1Step: time.Hour, spreadUnit: 15 * time.Minute},
+	rangeAll:     {name: rangeAll, duration: 0, resolution: db.Resolution1h, cache: cacheHistory, batchStep: time.Hour, batchResolution: db.Resolution1h, l1Step: time.Hour, spreadUnit: 15 * time.Minute},
 }
 
 func parseRange(raw string) (seriesRange, bool) {

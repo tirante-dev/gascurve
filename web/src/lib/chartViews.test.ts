@@ -1,3 +1,4 @@
+import { pageHref, SECTION_PAGE } from "@/lib/pages";
 import { describe, expect, it } from "vitest";
 import {
   CHART_SECTIONS,
@@ -26,11 +27,13 @@ describe("the chart registry", () => {
     expect(new Set(CHART_VIEWS.map((v) => v.id)).size).toBe(CHART_VIEWS.length);
   });
 
-  it("gives every chart a back anchor that is a section of the network page", () => {
+  it("gives every chart a back anchor on the page that holds its section", () => {
     for (const view of CHART_VIEWS) {
       expect(CHART_SECTIONS).toContain(view.section);
-      expect(chartBackHref("robinhood", view)).toBe(`/robinhood#${view.section}`);
+      expect(chartBackHref("robinhood", view)).toBe(pageHref("robinhood", SECTION_PAGE[view.section], view.section));
     }
+    expect(chartBackHref("robinhood", chartView("fee-flows"))).toBe("/robinhood/fees#fees");
+    expect(chartBackHref("robinhood", chartView("fee-flows"), "7d")).toBe("/robinhood/fees?range=7d#fees");
   });
 
   it("gives every chart a name, a short name and a description, and no em dash anywhere", () => {
@@ -94,7 +97,7 @@ describe("chart hrefs", () => {
 
   it("encodes the network the way every other in-app link does", () => {
     expect(chartHref("robin hood", chartView("taylor"))).toBe("/robin%20hood/charts/taylor");
-    expect(chartBackHref("robin hood", chartView("taylor"))).toBe("/robin%20hood#explainer");
+    expect(chartBackHref("robin hood", chartView("taylor"))).toBe("/robin%20hood/base-fee#explainer");
   });
 });
 

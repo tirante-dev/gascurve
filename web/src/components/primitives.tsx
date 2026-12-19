@@ -6,7 +6,8 @@ import type { LiveStatus } from "@/types";
 /** A titled section. The heading stands alone: sections carry no description line. */
 export function Section({ id, title, children, aside }: { id: string; title: string; children: ReactNode; aside?: ReactNode }) {
   return (
-    <section id={id} className="vw-rule py-8 first:border-t-0" aria-labelledby={`${id}-title`}>
+    // From tablet up the tab and range bar stick to the top: an anchor must land below them, not under.
+    <section id={id} className="vw-rule py-8 first:border-t-0 md:scroll-mt-28" aria-labelledby={`${id}-title`}>
       <header className="mb-5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
         <h2 id={`${id}-title`} className="vw-title max-w-[65ch] text-lg font-bold tracking-tight text-ink" style={{ textWrap: "balance" }}>
           {title}

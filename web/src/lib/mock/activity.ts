@@ -73,6 +73,7 @@ const RANGE_STEPS: Record<ActivityRange, [duration: number, step: number, resolu
   "7d": [7 * 24 * HOUR_S, HOUR_S, "1h"],
   "30d": [30 * 24 * HOUR_S, 6 * HOUR_S, "1h"],
   "90d": [90 * 24 * HOUR_S, 24 * HOUR_S, "1h"],
+  all: [120 * 24 * HOUR_S, 24 * HOUR_S, "1h"],
 };
 
 /** A step's activity, from a block's worth scaled up. `roll` is uniform in [0, 1). */

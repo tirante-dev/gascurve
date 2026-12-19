@@ -3,6 +3,7 @@
 import { memo, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Area, AreaChart, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useLiveFrame, type SmoothedLive } from "@/hooks/useSmoothedLive";
+import type { ApiState } from "@/hooks/useApi";
 import { useRefreshOnOwnerAction, useSeries } from "@/hooks/useSeries";
 import { bucketNote, feeChartCaption, feeChartData, feeChartLabel, feeTooltipRows, type FeeChartData } from "@/lib/feeChart";
 import { emptyRangeNote } from "@/lib/gaps";
@@ -658,16 +659,32 @@ export const WAITING_COPY = "Waiting for the first sample.";
  * choice: only the chart body follows it, so the socket, the smoothing and
  * every figure on the left keep running at every range.
  */
-export function LiveHero({ network, live, status, model, ownerActions = [] }: { network: string; live: SmoothedLive; status: LiveStatus; model: PricerModel; ownerActions?: readonly OwnerAction[] }) {
+export function LiveHero({
+  network,
+  live,
+  status,
+  model,
+  ownerActions = [],
+  shared,
+}: {
+  network: string;
+  live: SmoothedLive;
+  status: LiveStatus;
+  model: PricerModel;
+  ownerActions?: readonly OwnerAction[];
+  /** The page's own series at this range, refreshed by its owner; given, the hero fetches nothing itself. */
+  shared?: ApiState<Series>;
+}) {
   const frame = useLiveFrame(live.frame);
   // The range is an external store, so the server renders Live and hydration
   // has nothing to reconcile; the stored choice arrives on the next render.
   const range = useSyncExternalStore(subscribeHeroRange, heroRange, heroRangeOnServer);
   const historical = range === "live" ? null : range;
-  const series = useSeries(historical === null ? null : network, historical);
-  // The hero asks for its own range, so it needs the trigger too: nothing else refetches 30d or all
+  const own = useSeries(historical === null || shared !== undefined ? null : network, historical);
+  // Asking for its own range, the hero needs the trigger too: nothing else refetches 30d or all
   // when an owner call redefines what their points mean.
-  useRefreshOnOwnerAction(ownerActions, series.refresh);
+  useRefreshOnOwnerAction(ownerActions, own.refresh);
+  const series = shared ?? own;
   return (
     <LiveHeroView
       network={network}
@@ -680,6 +697,7 @@ export function LiveHero({ network, live, status, model, ownerActions = [] }: { 
       resyncing={live.resyncing}
       range={range}
       onRangeChange={setHeroRange}
+      showRange={false}
       series={series.data}
       seriesLoading={series.loading}
       seriesError={series.error}
@@ -704,6 +722,7 @@ export function LiveHeroView({
   resyncing = false,
   range = "live",
   onRangeChange,
+  showRange = true,
   series = null,
   seriesLoading = false,
   seriesError = null,
@@ -720,6 +739,8 @@ export function LiveHeroView({
   resyncing?: boolean;
   range?: HeroRange;
   onRangeChange?: (range: HeroRange) => void;
+  /** False where the page's own range bar drives the chart, so there is one control and not two. */
+  showRange?: boolean;
   series?: Series | null;
   seriesLoading?: boolean;
   seriesError?: string | null;
@@ -774,11 +795,16 @@ export function LiveHeroView({
         <div className="flex flex-col gap-3 lg:col-span-8">
           <TimeZoomProvider key={`${network}:${range}`} domain={zoomDomain} mode={range === "live" ? "relative" : "timestamp"}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <RangeTabs options={HERO_RANGE_OPTIONS} value={range} onChange={onRangeChange ?? (() => undefined)} label="Base fee chart range" loading={range !== "live" && seriesLoading && series !== null} />
-              <div className="flex items-center gap-2">
+              {showRange ? <RangeTabs options={HERO_RANGE_OPTIONS} value={range} onChange={onRangeChange ?? (() => undefined)} label="Base fee chart range" loading={range !== "live" && seriesLoading && series !== null} /> : null}
+              <div className="ml-auto flex items-center gap-2">
                 {/* The live axis counts back from the newest block rather than reading a clock. */}
-                <span className="text-xs text-ink-3">{range === "live" ? "Times: before now" : "Times: Local"}</span>
-                <StatusPill status={status} announce={false} />
+                {/* Where the page's bar drives the range it also states the times and the connection. */}
+                {showRange ? (
+                  <>
+                    <span className="text-xs text-ink-3">{range === "live" ? "Times: before now" : "Times: Local"}</span>
+                    <StatusPill status={status} announce={false} />
+                  </>
+                ) : null}
                 <EnlargeLink network={network} view={chartView("base-fee")} range={range} size="hero" />
               </div>
             </div>

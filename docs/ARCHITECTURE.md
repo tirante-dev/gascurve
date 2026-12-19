@@ -235,8 +235,8 @@ Conventions: JSON, `Cache-Control` set per endpoint, CORS from `server.cors_orig
 | `GET /networks/{network}` | `Network` |
 | `GET /networks/{network}/live` | `LiveSnapshot` (same as WS `tick`), `Cache-Control: no-store` |
 | `GET /networks/{network}/blocks?limit=120` | `BlockPoint[]` newest first, max 1000 |
-| `GET /networks/{network}/series?range=1h\|24h\|30d\|all` | `Series` (see below) |
-| `GET /networks/{network}/activity?range=1h\|24h\|7d\|30d\|90d` | `ActivitySeries` (see below): tips, transactions and Fast Feed sales over the range, default `24h`. 1h reads 1m buckets, 24h 15m buckets, and 7d, 30d and 90d read 1h buckets merged into 1h, 6h and 24h steps. Cached like `/series`: 5 s at 1h, the history TTL otherwise |
+| `GET /networks/{network}/series?range=1h\|24h\|7d\|30d\|90d\|all` | `Series` (see below) |
+| `GET /networks/{network}/activity?range=1h\|24h\|7d\|30d\|90d\|all` | `ActivitySeries` (see below): tips, transactions and Fast Feed sales over the range, default `24h`. 1h reads 1m buckets, 24h 15m buckets, and 7d, 30d, 90d and all read 1h buckets merged into 1h, 6h, 24h and 24h steps. `all` starts at the step holding the first 1h bucket with blocks (start equals end before there is one) and widens its step to 7 days, aligned to the unix epoch, once the span passes 2000 days. A long range is read in parts of about 2000 buckets, each a whole number of steps, so no read holds more records than a 90d one. Fast Feed sales use the same start and step. Cached like `/series`: 5 s at 1h, the history TTL otherwise |
 | `GET /networks/{network}/constraints` | `{ current: ConstraintSet \| null, history: ConstraintSet[] }` (`null` whenever the latest state sample's model is not `constraints`, or before any set is known; `history` is still returned) |
 | `GET /networks/{network}/owner-actions` | `OwnerAction[]` newest first |
 | `GET /networks/{network}/batches?range=…` | `BatchSeries` (ArbOS-attributed batch-posting cost per bucket, not Ethereum receipt totals, plus batch cadence) |
@@ -244,7 +244,7 @@ Conventions: JSON, `Cache-Control` set per endpoint, CORS from `server.cors_orig
 | `GET /status` | `{ version, status, listener: { ready, reconnects, lastError }, networks: [{ ..., degraded, capacity: { configuredCallsPerSecond, requiredCallsPerSecond, observedCallsPerSecond, headroomCallsPerSecond, saturated, at, checkpointError }, holes: { pending, blocks, unfillable, retrying, oldestAgeSeconds, checkpointError, pendingBlocks, oldestPendingAt, oldestPendingAgeSeconds }, status, degradedReasons, collector: { heartbeatAt, heartbeatAgeSeconds, heartbeatStaleAfterSeconds, observedHead, indexedHead, headLagBlocks, loops: { fast, slow, history }, rpc, database } }] }`. Top-level `status` is `healthy` or `degraded`; it degrades when the notification listener or any enabled network is degraded. A network is `healthy`, `degraded` or `disabled`. The API degrades an enabled network when the heartbeat or a loop is missing or stale, a loop has failed three times in a row without a success in between, the collector trails its last observed head, queued gaps outlive the history-loop freshness window, or anything the per-network `degraded` flag covers (missing blocks, saturated RPC capacity, an unreadable checkpoint). `listener.lastError` is null while its PostgreSQL LISTEN connection is ready, and `listener.reconnects` counts successful recoveries after startup. Existing head, rate-limit, backfill, ArbOS and endpoint fields remain for compatibility; endpoint URLs are never exposed, in `error` and `wsError` either. `collector` is null until a compatible collector writes its first telemetry checkpoint. `activityBackfill` is the activity backfill cursor (§5.1) as stored, null before it first runs. Loop entries retain both last success and last error timestamps, the consecutive failure count since the last success (`errorStreak`), the last duration and, while a loop is inside a long step it announced, a `phase` naming it (omitted otherwise). A loop that has never succeeded but reports a phase degrades as `<loop> loop on its first pass: <phase>`, and one gone stale inside one as `<loop> loop busy: <phase>`, which is what separates a first owner-action scan of a whole chain, legitimately tens of minutes long, from a loop that is failing. A single failure is not degradation: a metered public RPC answers the occasional call with 429 and the loop recovers on its next tick, so only a streak counts, and a collector too old to report one sends zero and degrades on staleness alone. RPC accounting includes calls, HTTP requests, errors, rate limits and average HTTP latency. Database accounting includes operations, errors, average latency and last latency. `holes.pending` counts pending and retrying rows, `holes.unfillable` counts blocked rows, `holes.blocks` is the remaining block count including unfillable history, `holes.oldestAgeSeconds` is the age of the oldest range, while `pendingBlocks` and the `oldestPending*` fields cover queued work only. A checkpoint decode failure sets the related `checkpointError` instead of reporting no gaps. |
 | `GET /ws?network=…` | WebSocket, see §7 |
 
-Points in `Series`, `BatchSeries` and `L1Series` are always ascending by `t`. Range to resolution: `1h` → per block from `blocks` (a `step` of 5 s is applied server-side if more than 2000 points), `24h` → `1m` buckets, `30d` → `15m`, `all` → `1h`. The wire value remains `all` for compatibility. The web labels it "All indexed", and summaries use "Since <date>" when `from` gives the first indexed time. `/live` returns 404 until the collector has produced a sample. Arrays are never `null` in responses. `L1Series` reaches back at most `collector.sample_retention`.
+Points in `Series`, `BatchSeries` and `L1Series` are always ascending by `t`. Range to resolution: `1h` → per block from `blocks` (a `step` of 5 s is applied server-side if more than 2000 points), `24h` → `1m` buckets, `7d` and `30d` → `15m`, `90d` and `all` → `1h`. Every range name is shared with `/activity`, so one range control drives both. The wire value remains `all` for compatibility. The web labels it "All", and summaries use "Since <date>" when `from` gives the first indexed time. `/live` returns 404 until the collector has produced a sample. Arrays are never `null` in responses. `L1Series` reaches back at most `collector.sample_retention`.
 
 ```ts
 type Network = {
@@ -315,7 +315,7 @@ type BlockPoint = {
 }
 
 type Series = {
-  range: '1h' | '24h' | '30d' | 'all'; resolution: 'block' | '5s' | '1m' | '15m' | '1h';
+  range: '1h' | '24h' | '7d' | '30d' | '90d' | 'all'; resolution: 'block' | '5s' | '1m' | '15m' | '1h';
   from: number; to: number;   // the requested window in unix seconds, whatever the points cover; charts draw the whole window and show what is missing as not indexed. For 'all', from is the first indexed point (equal to to when nothing is indexed)
   spreadSeconds: number | null;            // width of the unit the points' compute rate spread is measured over: 1 second from the block rows for 5s and 1m points, 60 for 15m points and 900 for 1h points, all from the stored buckets one resolution finer. Null for the per-block resolution, whose points have no interior, and null when no point carries a band: a per-second unit is read from block rows, which `collector.block_retention` outlives only when it is set past the range, so a 24h range on a shorter retention bands its recent points alone
   constraintSets: ConstraintSet[];         // sets that were in force during the range, for markers and card layout
@@ -342,8 +342,8 @@ type SeriesPoint = {
 }
 
 type ActivitySeries = {
-  range: '1h' | '24h' | '7d' | '30d' | '90d'; resolution: '1m' | '15m' | '1h'; step: number;  // step: seconds per point
-  start: number; end: number;              // the window in unix seconds, start aligned to the step
+  range: '1h' | '24h' | '7d' | '30d' | '90d' | 'all'; resolution: '1m' | '15m' | '1h'; step: number;  // step: seconds per point
+  start: number; end: number;              // the window in unix seconds, start aligned to the step from the unix epoch. For 'all', start is the first indexed step, never 1970 (equal to end when nothing is indexed)
   points: { t: number; blocks: number; activity: ActivityWindow | null }[];  // one per step that holds buckets. activity is null when any bucket in the step with blocks has none (not yet backfilled, or unreadable receipts)
   total: ActivityWindow | null;            // merged over the known steps only; null when none is known
   blocks: number; knownBlocks: number;     // blocks in the range, and in its known steps: what total covers
@@ -385,20 +385,23 @@ Nothing replaces a failed lib/pq listener, because a failed one cannot be observ
 ## 8. Web (`web/`, Next.js App Router, TypeScript strict, Tailwind, Recharts, Vitest)
 
 ```
-src/app/                 layout, page (redirect to default network), [network]/page, [network]/how-it-works/page,
+src/app/                 layout, page (redirect to default network), [network]/(pages)/layout (NetworkShell around the five tabs:
+                         page = overview, base-fee, priority-fees, fast-feed, fees), [network]/how-it-works/page,
                          [network]/charts/[chart]/page (one chart enlarged; ?range= and ?constraint= deep-link the view)
                          [network]/card/route (the social card, drawn from the live snapshot when it is asked for)
-src/components/          PageHeader, LiveHero (live figures plus the base fee chart
-                         with a range control: Live 2 min from the block ring, or 1h/24h/30d/all from /series), ConstraintCards,
-                         PricerEquation, HowItWorks (Explainer + TaylorChart), PriorityFees (live tips, activity and Fast Feed, from the
-                         tick and the block ring), PgaHistory (tips, tip price, top contracts and Fast Feed sales over
-                         1h to 90d, from /activity), HistoryTabs,
+src/components/          NetworkShell (one socket, the shared range, tabs and status strip for every tab), OverviewPage (base fee
+                         plus median tip on the gauge, drill-down tiles), NetworkPages (base fee, priority fees, Fast Feed, fee flows),
+                         PageHeader, LiveHero (live figures plus the base fee chart at the shared range), ConstraintCards,
+                         PricerEquation, HowItWorks (Explainer + TaylorChart), PriorityFees (live tips and activity, from the
+                         tick and the block ring), FastFeedCard, PgaHistory (tips, tip price, top contracts and Fast Feed sales at the
+                         shared range, from /activity), HistoryTabs,
                          SeriesCharts (constraint-level history), FeeFlows, L1Section, OwnerActionTimeline, NetworkSwitcher, DataFooter
 src/hooks/               useLive (WS + fallback), useSmoothedLive (250 ms render cadence, tweened values, one rAF loop), useSeries, useNetwork
 src/lib/api/             core.ts (fetch with timeout and retry), networks.ts, series.ts, activity.ts, live.ts, ws.ts
 src/lib/pricer.ts        approxExpBips and helpers in TS, unit-tested against the same vectors as Go
 src/types/               the shapes above, less the response fields no component reads
 src/utils/               formatting (gwei, gas, durations), bips math
+src/lib/pages.ts         the five tabs, where each old section anchor moved, and the shared range's URL form
 src/lib/seo.ts           site metadata: canonical origin, titles, the social cards, the network list the sitemap uses
 src/lib/card.ts          the live social card's palette and its gauge, as an SVG document with no text in it
 src/lib/analytics.ts     the Umami tracker's paths, its before-send hook and the typed custom events
@@ -407,7 +410,9 @@ src/app/stats/           first-party proxy to the Umami instance, deliberately o
 
 `src/types/` narrows the response shapes to what the client renders rather than restating them. The data-health summary and footer use `/status` network status, degraded reasons, capacity, holes, active endpoint, failovers, endpoint capabilities and errors, collector observed and indexed heads, and the API listener state. They preserve a missing field as unknown rather than inventing a healthy or zero value. Operator fields that no component reads stay out of the web type. Adding a field records a real page dependency instead of churning test fixtures for unused data.
 
-Every chart card carries an enlarge control linking to `/{network}/charts/{chart}`, where `chart` is one of the registry ids in `src/lib/chartViews.ts`: `base-fee`, `backlog-sawtooth`, `contribution`, `gas-per-second`, `backlogs`, `fee-flows`, `l1`, `taylor`. The enlarged page draws the same component with the same hooks at a taller frame, keeps the range in `?range=` and the constraint slot in `?constraint=`, and offers tabs across every chart plus a link back to the section it came from.
+One range control, in the shell above every tab, drives every chart on every page: Live, 1h, 24h, 7d, 30d, 90d, All. Live draws the two minute block ring where a chart has one; a chart that only has buckets draws the last hour. The choice lives in memory and `localStorage`, and is written to `?range=` (Live included, since a bare address means the reader's own last choice) so a copied link opens the same view. A `?range=` in the address wins on arrival and on every move through history, Back included; the tab links carry it too. An enlarged chart links back with its own range only when the page's control does not already show it. Old single-page anchors (`/robinhood#history`) land on the overview and are forwarded to the tab that now holds the section. A network switch keeps the tab.
+
+Every chart card carries an enlarge control linking to `/{network}/charts/{chart}`, where `chart` is one of the registry ids in `src/lib/chartViews.ts`: `base-fee`, `backlog-sawtooth`, `contribution`, `gas-per-second`, `backlogs`, `fee-flows`, `l1`, `taylor`. The enlarged page draws the same component with the same hooks at a taller frame, keeps the range in `?range=` and the constraint slot in `?constraint=`, and offers tabs across every chart plus a link back to the section it came from, on the tab that holds it.
 
 Units in copy: gas carries an SI prefix on the unit, never on the number (`11.2 Tgas`, `60 Mgas/s`, `812,345 gas` below one million). Figures that animate use fixed decimal counts per band so neighbouring elements never shift. USD figures (from `ethUsd`) are shown by default; hovering one gives the working (`ETH amount × $price/ETH = $figure`) and the quote behind it (source and age), and the same facts are in the accessible description. A true zero is `$0.00`; a valid nonzero amount below one cent is `<$0.01`. The working and accessible description preserve the same distinction.
 

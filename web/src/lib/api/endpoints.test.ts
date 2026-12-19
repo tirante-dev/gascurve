@@ -22,9 +22,10 @@ describe("endpoint modules", () => {
     const fetchImpl = jsonFetch({});
     await getActivity("arbitrum-one", "90d", { fetchImpl });
     expect(calledUrl(fetchImpl)).toBe("http://localhost:8080/api/v1/networks/arbitrum-one/activity?range=90d");
-    expect(ACTIVITY_RANGES).toEqual(["1h", "24h", "7d", "30d", "90d"]);
+    expect(ACTIVITY_RANGES).toEqual(["1h", "24h", "7d", "30d", "90d", "all"]);
     expect(isActivityRange("7d")).toBe(true);
-    expect(isActivityRange("all")).toBe(false);
+    expect(isActivityRange("all")).toBe(true);
+    expect(isActivityRange("2h")).toBe(false);
   });
 
   it("call the documented paths", async () => {
@@ -74,7 +75,7 @@ describe("endpoint modules", () => {
   });
 
   it("validates ranges", () => {
-    expect(SERIES_RANGES).toEqual(["1h", "24h", "30d", "all"]);
+    expect(SERIES_RANGES).toEqual(["1h", "24h", "7d", "30d", "90d", "all"]);
     expect(isSeriesRange("1h")).toBe(true);
     expect(isSeriesRange("2h")).toBe(false);
   });
