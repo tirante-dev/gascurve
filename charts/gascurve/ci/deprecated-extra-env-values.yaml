@@ -16,6 +16,6 @@ config:
     - name: robinhood
       display_name: Robinhood Chain
       chain_id: 4663
-      explorer_url: https://robinhoodchain.blockscout.com
+      explorer_url: https://robin.etherscan.io
       calls_per_second: 0
       enabled: true
