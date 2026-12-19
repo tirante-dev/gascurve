@@ -83,7 +83,8 @@ function Usd({ wei, ethUsd, nowMs }: { wei: string; ethUsd: EthUsd | null; nowMs
   if (!math) return null;
   return (
     <HoverNote flow="inline" lines={[math.line, math.provenance]} description={math.description}>
-      {math.usd === "0.00" && wei !== "0" ? "<$0.01" : `$${math.usd}`}
+      {math.prefix}
+      {math.usd}
     </HoverNote>
   );
 }

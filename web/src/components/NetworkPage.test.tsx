@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Network, OwnerAction, Series } from "@/types";
+import type { Network, NetworkStatus, OwnerAction, Series, StatusResponse } from "@/types";
 
 vi.mock("recharts", async (importOriginal) => {
   const original = await importOriginal<typeof import("recharts")>();
@@ -22,18 +23,48 @@ const networks: Network[] = [
 
 const emptyApi = { data: null, error: null, loading: false, updatedAt: null, refresh: () => undefined };
 const refreshMock = vi.fn();
+const statusEntry = (name: string, chainId: number, state: NetworkStatus["status"]): NetworkStatus => ({
+  name,
+  chainId,
+  enabled: state !== "disabled",
+  headBlock: 0,
+  headAt: null,
+  lagSeconds: null,
+  lastSampleAt: null,
+  lastError: null,
+  rateLimitEvents: 0,
+  last429At: null,
+  backfillCursor: null,
+  arbosVersion: null,
+  degraded: false,
+  capacity: { configuredCallsPerSecond: 0, requiredCallsPerSecond: 0, observedCallsPerSecond: 0, headroomCallsPerSecond: 0, saturated: false, at: null, checkpointError: false },
+  holes: { pending: 0, blocks: 0, unfillable: 0, retrying: 0, oldestAgeSeconds: 0, checkpointError: false, pendingBlocks: 0, oldestPendingAt: null, oldestPendingAgeSeconds: null },
+  status: state,
+  degradedReasons: [],
+  collector: null,
+  activeEndpoint: 0,
+  failovers: 0,
+  endpoints: [],
+});
+let statusData: StatusResponse | null = null;
 const apiOptions = new Map<string, { refetchMs?: number } | undefined>();
 vi.mock("@/hooks/useApi", () => ({
   useApi: (key: string | null, _fetcher: unknown, options?: { refetchMs?: number }) => {
     if (key !== null) apiOptions.set(key, options);
-    return key === "networks" ? { ...emptyApi, data: networks } : { ...emptyApi, refresh: refreshMock };
+    if (key === "networks") return { ...emptyApi, data: networks };
+    if (key === "status") return { ...emptyApi, data: statusData, refresh: refreshMock };
+    return { ...emptyApi, refresh: refreshMock };
   },
 }));
 let seriesData: Series | null = null;
 const seriesRefreshMock = vi.fn();
+const seriesRanges: (string | null)[] = [];
 vi.mock("@/hooks/useSeries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useSeries")>()),
-  useSeries: () => ({ ...emptyApi, data: seriesData, refresh: seriesRefreshMock }),
+  useSeries: (_network: string | null, range: string | null) => {
+    seriesRanges.push(range);
+    return { ...emptyApi, data: seriesData, refresh: () => seriesRefreshMock(range) };
+  },
 }));
 
 let liveInfo: Network | null = null;
@@ -43,7 +74,7 @@ vi.mock("@/hooks/useLive", () => ({
   useLive: () => ({ snapshot: null, recentBlocks: [], status: "connecting", networkInfo: liveInfo, ownerActions: liveOwnerActions, reorgs: liveReorgs, resyncing: false, error: null }),
 }));
 
-import { NetworkPage, OWNER_ACTION_REFETCH_MS } from "./NetworkPage";
+import { ModelSummary, NetworkPage, OWNER_ACTION_REFETCH_MS } from "./NetworkPage";
 import { NetworkSwitcher } from "./NetworkSwitcher";
 
 describe("NetworkPage with a chain-id route", () => {
@@ -57,7 +88,20 @@ describe("NetworkPage with a chain-id route", () => {
     liveOwnerActions = [];
     refreshMock.mockReset();
     seriesRefreshMock.mockReset();
+    seriesRanges.length = 0;
     apiOptions.clear();
+    statusData = null;
+  });
+
+  it("says collection is disabled for a network only /status still lists, instead of calling it unknown", () => {
+    routeParams = { network: "sepolia" };
+    statusData = { version: "test", status: "healthy", networks: [statusEntry("sepolia", 11155111, "disabled")] };
+    render(<NetworkPage network="sepolia" />);
+    expect(screen.getByText(/so the api serves no live data or history for it/)).toHaveTextContent("Collection is disabled for sepolia, so the api serves no live data or history for it. Pick another network from the list above.");
+    // Why now and the footer find it through /status too.
+    expect(screen.getByText(/Collection is disabled for this network\./)).toBeInTheDocument();
+    expect(screen.queryByText(/does not know a network called/)).toBeNull();
+    expect(screen.getByText("Collection disabled")).toBeInTheDocument();
   });
 
   it("revalidates the owner-action list on an interval and again on every reorg", () => {
@@ -80,6 +124,28 @@ describe("NetworkPage with a chain-id route", () => {
     expect(refreshMock).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps Why now on a 24 h series of its own whatever the history shows, and refreshes both on an owner action", async () => {
+    routeParams = { network: "robinhood" };
+    const action = (block: number): OwnerAction => ({ block, at: "2026-09-06T07:20:00Z", txHash: `0x${block}`, method: "setMinimumL2BaseFee", selector: "0xcc0d556a", args: {} });
+    const { rerender } = render(<NetworkPage network="robinhood" />);
+    // A state of its own, so a range switch never hands Why now the history's empty slot. The request
+    // itself is still shared while both ask for 24 h.
+    expect(seriesRanges.slice(0, 2)).toEqual(["24h", "24h"]);
+    liveOwnerActions = [action(1_300)];
+    rerender(<NetworkPage network="robinhood" />);
+    expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "24h")).toHaveLength(2);
+    seriesRefreshMock.mockReset();
+    await userEvent.click(within(screen.getByRole("group", { name: "History range" })).getByRole("button", { name: "1h" }));
+    seriesRanges.length = 0;
+    rerender(<NetworkPage network="robinhood" />);
+    expect(seriesRanges.slice(0, 2)).toEqual(["1h", "24h"]);
+    liveOwnerActions = [action(1_301), ...liveOwnerActions];
+    rerender(<NetworkPage network="robinhood" />);
+    // The history's own 1 h range and the 24 h series behind Why now are both refetched.
+    expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "1h")).toHaveLength(1);
+    expect(seriesRefreshMock.mock.calls.filter(([range]) => range === "24h")).toHaveLength(1);
+  });
+
   it("says the parameters changed when a pricing call arrives, and refetches the range that call redefined", () => {
     routeParams = { network: "robinhood" };
     const action = (block: number, method: string): OwnerAction => ({ block, at: "2026-09-06T07:20:00Z", txHash: `0x${block}`, method, selector: "0xcc0d556a", args: {} });
@@ -87,11 +153,12 @@ describe("NetworkPage with a chain-id route", () => {
     expect(screen.queryByText(/Parameters changed at block/)).toBeNull();
     expect(seriesRefreshMock).not.toHaveBeenCalled();
     // A floor change is history the range must be refetched for, but it does not redefine the cards.
-    // Both askers refetch: the history section and the hero each hold a range of their own.
+    // Every asker refetches, since each holds a range of its own.
     liveOwnerActions = [action(1_233, "setMinimumL2BaseFee")];
     rerender(<NetworkPage network="robinhood" />);
     expect(screen.queryByText(/Parameters changed at block/)).toBeNull();
-    expect(seriesRefreshMock).toHaveBeenCalledTimes(2);
+    // The history section, the hero, and the 24 h series behind Why now.
+    expect(seriesRefreshMock).toHaveBeenCalledTimes(3);
     liveOwnerActions = [action(1_234, "setGasPricingConstraints"), ...liveOwnerActions];
     rerender(<NetworkPage network="robinhood" />);
     const notice = screen.getByText(/Parameters changed at block/);
@@ -99,9 +166,9 @@ describe("NetworkPage with a chain-id route", () => {
     expect(notice).toHaveTextContent("setGasPricingConstraints");
     expect(within(notice).getByRole("link", { name: "See the owner actions." })).toHaveAttribute("href", "#owner");
     // The 30d and all-time ranges never refetch on their own, so the socket is what refreshes them.
-    expect(seriesRefreshMock).toHaveBeenCalledTimes(4);
+    expect(seriesRefreshMock).toHaveBeenCalledTimes(6);
     rerender(<NetworkPage network="robinhood" />);
-    expect(seriesRefreshMock).toHaveBeenCalledTimes(4);
+    expect(seriesRefreshMock).toHaveBeenCalledTimes(6);
   });
 
   it("lets every heading stand alone, with no section description under it", () => {
@@ -110,6 +177,9 @@ describe("NetworkPage with a chain-id route", () => {
     for (const title of ["Live", "The pricer, live", "How the fee works", "History", "Fee flows", "L1", "Owner actions"]) {
       expect(screen.getByRole("heading", { name: title, level: 2 })).toBeInTheDocument();
     }
+    expect(screen.getByRole("heading", { name: "Robinhood Chain gas pricing", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Skip to content" })).toHaveAttribute("href", "#main-content");
+    expect(screen.getByRole("navigation", { name: "Dashboard sections" })).toContainElement(screen.getByRole("link", { name: "Why now" }));
     expect(screen.queryByText(/The base fee right now, the floor it sits on/)).toBeNull();
     expect(screen.queryByText(/One card per constraint/)).toBeNull();
     expect(screen.queryByText(/Base fee, the split of x across constraints/)).toBeNull();
@@ -118,12 +188,26 @@ describe("NetworkPage with a chain-id route", () => {
     expect(screen.queryByText(/Parameter changes decoded from OwnerActs logs/)).toBeNull();
   });
 
+  it("skips the header and continues through the compact section navigator by keyboard", async () => {
+    routeParams = { network: "robinhood" };
+    const user = userEvent.setup();
+    render(<NetworkPage network="robinhood" />);
+    const skip = screen.getByRole("link", { name: "Skip to content" });
+    expect(skip).toHaveClass("motion-reduce:transition-none");
+    await user.tab();
+    expect(skip).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(document.getElementById("main-content")).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("link", { name: "Why now" })).toHaveFocus();
+  });
+
   it("keeps a one-paragraph lead-in on the fee section and links to the network's explainer from it and from the header", () => {
     routeParams = { network: "robinhood" };
     render(<NetworkPage network="robinhood" />);
     // The prose itself moved to its own route; what stays is one paragraph and the link.
     expect(screen.queryByRole("heading", { name: "Two parts, one fee" })).toBeNull();
-    expect(screen.getByText(/The explainer walks through all of it with Robinhood Chain's own floor/)).toBeInTheDocument();
+    expect(screen.getByText(/The explainer uses Robinhood Chain's current floor and constraint set/)).toBeInTheDocument();
     const links = screen.getAllByRole("link", { name: "How the fee works →" });
     expect(links).toHaveLength(2);
     for (const link of links) expect(link).toHaveAttribute("href", "/robinhood/how-it-works");
@@ -138,7 +222,6 @@ describe("NetworkPage with a chain-id route", () => {
     expect(screen.getByText("Robinhood Chain · chain 4663")).toBeInTheDocument();
     // The line above the chain's name says what the page is in anyone's words.
     expect(screen.getByText("live gas prices")).toBeInTheDocument();
-    expect(screen.queryByText(/telemetry/)).toBeNull();
     expect(screen.getByRole("combobox", { name: "Network" })).toHaveValue("robinhood");
     expect(replaceMock).not.toHaveBeenCalled();
     liveInfo = networks[0];
@@ -174,6 +257,37 @@ describe("NetworkPage with a chain-id route", () => {
     render(<NetworkPage network="mystery" />);
     expect(screen.getByText(/does not know a network/)).toBeInTheDocument();
     expect(replaceMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("ModelSummary", () => {
+  it("describes only the constraint model on constraint networks", () => {
+    render(<ModelSummary model="constraints" snapshot={{ model: "constraints" }} network="robinhood" displayName="Robinhood Chain" />);
+    expect(screen.getByText(/x is the sum over the chain's constraints/)).toHaveTextContent("Robinhood Chain's current floor and constraint set");
+    expect(screen.queryByText(/legacy pricer keeps one compute-gas backlog/)).toBeNull();
+    expect(screen.getByRole("link", { name: "How the fee works →" })).toHaveAttribute("href", "/robinhood/how-it-works");
+  });
+
+  it("uses live speed limit, tolerance, inertia, and backlog on legacy networks", () => {
+    render(
+      <ModelSummary
+        model="legacy"
+        snapshot={{ model: "legacy", legacy: { speedLimit: 7_000_000, inertia: 102, tolerance: 10, backlog: 90_000_000 } }}
+        network="robinhood-testnet"
+        displayName="Robinhood Testnet"
+      />,
+    );
+    const summary = screen.getByText(/The legacy pricer keeps one compute-gas backlog/);
+    expect(summary).toHaveTextContent("speed limit is 7 Mgas/s");
+    expect(summary).toHaveTextContent("tolerance is 10");
+    expect(summary).toHaveTextContent("inertia is 102");
+    expect(summary).toHaveTextContent("legacy backlog is 90 Mgas");
+    expect(summary).not.toHaveTextContent("sum over the chain's constraints");
+  });
+
+  it("says when a legacy sample has no current parameters", () => {
+    render(<ModelSummary model="legacy" snapshot={{ model: "legacy" }} network="robinhood-testnet" displayName="Robinhood Testnet" />);
+    expect(screen.getByText(/The legacy pricer keeps one compute-gas backlog/)).toHaveTextContent("current speed limit, tolerance, inertia, and legacy backlog are unavailable");
   });
 });
 

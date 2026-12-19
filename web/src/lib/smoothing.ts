@@ -37,14 +37,18 @@ export const SWAP_GAS = 150_000;
  * state that moves; this is the definition that turns them into an exponent. */
 export type PricingDefinition =
   | { model: "constraints"; constraints: { target: number; window: number }[] }
-  | { model: "legacy"; legacy: { speedLimit: number; inertia: number; tolerance: number } };
+  | { model: "legacy"; legacy: { speedLimit: number; inertia: number; tolerance: number } | null }
+  | { model: "unknown" };
 
-/** The definition a snapshot was priced under. A legacy snapshot without its parameters is read as an empty constraint set. */
+/** The definition a snapshot was priced under, preserving a legacy model even when its parameters are unavailable.
+ * An unknown model stays unknown rather than reading as an empty constraint set. */
 export function definitionOf(snapshot: Pick<LiveSnapshot, "model" | "constraints" | "legacy">): PricingDefinition {
-  if (snapshot.model === "legacy" && snapshot.legacy) {
+  if (snapshot.model === "legacy") {
+    if (!snapshot.legacy) return { model: "legacy", legacy: null };
     const { speedLimit, inertia, tolerance } = snapshot.legacy;
     return { model: "legacy", legacy: { speedLimit, inertia, tolerance } };
   }
+  if (snapshot.model === "unknown") return { model: "unknown" };
   return { model: "constraints", constraints: snapshot.constraints.map((c) => ({ target: c.target, window: c.window })) };
 }
 
@@ -55,16 +59,20 @@ export function definitionOf(snapshot: Pick<LiveSnapshot, "model" | "constraints
 export function signatureOf(definition: PricingDefinition): string {
   if (definition.model === "legacy") {
     const l = definition.legacy;
+    if (!l) return "legacy:unavailable";
     return `legacy:${l.speedLimit}/${l.inertia}/${l.tolerance}`;
   }
+  if (definition.model === "unknown") return "unknown";
   return `constraints:${definition.constraints.map((c) => `${c.target}/${c.window}`).join(",")}`;
 }
 
 /** The exponent contributions of `backlogs` under `definition`, through the integer pricer. A missing backlog counts as zero gas. */
 export function bipsFor(definition: PricingDefinition, backlogs: readonly number[]): number[] {
   if (definition.model === "legacy") {
+    if (!definition.legacy) return [];
     return [Number(legacyExponentBips(toLegacyState({ ...definition.legacy, backlog: backlogs[0] ?? 0 })))];
   }
+  if (definition.model === "unknown") return [];
   return contributionsBips(definition.constraints.map((c, i) => ({ target: c.target, window: c.window, backlog: backlogs[i] ?? 0 })));
 }
 
@@ -302,10 +310,12 @@ export function targetValues(snapshot: LiveSnapshot, blocks: readonly BlockPoint
     definition,
     signature: signatureOf(definition),
   };
-  if (definition.model === "legacy" && snapshot.legacy) {
+  if (definition.model === "legacy") {
+    if (!snapshot.legacy) return { ...base, backlogs: [], ...derived(definition, []) };
     const backlogs = [drained(snapshot.legacy.backlog, snapshot.legacy.speedLimit, elapsedS)];
     return { ...base, backlogs, ...derived(definition, backlogs) };
   }
+  if (definition.model === "unknown") return { ...base, backlogs: [], ...derived(definition, []) };
   const backlogs = snapshot.constraints.map((c, i) =>
     isShortWindow(c.window) ? (averageBacklog(blocks, i, snapshot.block.ts, AVERAGE_WINDOW_S, sinceBlock) ?? c.backlog) : drained(c.backlog, c.target, elapsedS),
   );

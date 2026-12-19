@@ -296,9 +296,24 @@ describe("definitions", () => {
     expect(signatureOf(legacy)).toBe("legacy:7000000/102/10");
     expect(bipsFor(legacy, [90_000_000])).toEqual([280]);
     expect(bipsFor(legacy, [])).toEqual([0]);
-    // A legacy snapshot without its parameters is read as an empty constraint set, never as a legacy definition.
-    expect(definitionOf({ ...snapshot, model: "legacy", constraints: [] })).toEqual({ model: "constraints", constraints: [] });
+    const unavailableLegacy = definitionOf({ ...snapshot, model: "legacy", constraints: [] });
+    expect(unavailableLegacy).toEqual({ model: "legacy", legacy: null });
+    expect(signatureOf(unavailableLegacy)).toBe("legacy:unavailable");
+    expect(bipsFor(unavailableLegacy, [])).toEqual([]);
     expect(bipsFor(definition, [900_000_000])).toEqual([10_000, 0]);
+  });
+
+  it("keeps an unknown model unknown instead of reading it as an empty constraint set", () => {
+    const unknown = { ...snapshot, model: "unknown" as const, constraints: [] };
+    const definition = definitionOf(unknown);
+    expect(definition).toEqual({ model: "unknown" });
+    expect(signatureOf(definition)).toBe("unknown");
+    expect(signatureOf(definition)).not.toBe(signatureOf(definitionOf({ ...snapshot, constraints: [] })));
+    expect(bipsFor(definition, [1])).toEqual([]);
+    const values = targetValues(unknown, [], 0);
+    expect(values.definition).toEqual({ model: "unknown" });
+    expect(values.backlogs).toEqual([]);
+    expect(values.bips).toEqual([]);
   });
 });
 
