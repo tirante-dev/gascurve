@@ -2,6 +2,7 @@
 // network list the sitemap and index page fall back to. Pure, so it is testable without a DOM or api.
 
 import type { Metadata } from "next";
+import { pageHref, type PageId } from "@/lib/pages";
 import { networkLabel } from "@/utils/network";
 
 export const SITE_NAME = "gascurve";
@@ -100,4 +101,34 @@ export function pageMetadata({ network, title, description, path, canonical }: {
     openGraph: { type: "website", siteName: SITE_NAME, url: absoluteUrl(path), title, description, images },
     twitter: { card: "summary_large_image", title, description, images },
   };
+}
+
+const PAGE_SEO: Record<PageId, { title: (name: string) => string; description: (name: string) => string }> = {
+  overview: {
+    title: (name) => `${name} gas tracker: live base fee and tips`,
+    description: (name) => `Live gas prices for ${name}: the base fee and the going tip in one figure, with pages for the pricer, priority fees, Fast Feed and fee flows.`,
+  },
+  "base-fee": {
+    title: (name) => `${name} base fee: pricer, backlogs and history`,
+    description: (name) => `The ${name} Nitro base fee pricer live: its constraint backlogs, the equation, history at every range and owner parameter changes.`,
+  },
+  "priority-fees": {
+    title: (name) => `${name} priority fees: live tips and history`,
+    description: (name) => `What ${name} transactions tip above the base fee: the live bid ladder, who tips, and tip history over every range.`,
+  },
+  "fast-feed": {
+    title: (name) => `${name} Fast Feed tickets`,
+    description: (name) => `The ${name} Fast Feed ticket round live, its price and sales, and ticket history over every range.`,
+  },
+  fees: {
+    title: (name) => `${name} fee flows and L1 costs`,
+    description: (name) => `Where ${name} fees go, by destination, and ArbOS-attributed batch-posting cost against poster fees.`,
+  },
+};
+
+/** The metadata of one of a network's pages. A chain-id route renders the same page; only the name form is canonical. */
+export function networkPageMetadata(network: string, id: PageId, canonical: boolean): Metadata {
+  const name = networkDisplayName(network);
+  const seo = PAGE_SEO[id];
+  return pageMetadata({ network, title: seo.title(name), description: seo.description(name), path: pageHref(network, id), canonical });
 }

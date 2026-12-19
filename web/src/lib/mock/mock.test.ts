@@ -540,7 +540,7 @@ describe("mockRequest", () => {
     expect(activity.points.length).toBeGreaterThan(160);
     expect(activity.fastFeed?.points.length).toBeGreaterThan(0);
     expect((await mockRequest<ActivitySeries>("/networks/robinhood/activity")).range).toBe("24h");
-    await expect(mockRequest("/networks/robinhood/activity", { range: "all" })).rejects.toMatchObject({ status: 400 });
+    await expect(mockRequest("/networks/robinhood/activity", { range: "2h" })).rejects.toMatchObject({ status: 400 });
     const status = await mockRequest<StatusResponse>("/status");
     expect(status.networks).toHaveLength(3);
     expect(status.version).toBe("0.0.0-mock");

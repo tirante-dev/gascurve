@@ -1,8 +1,9 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect } from "react";
 import { trackEvent } from "@/lib/analytics";
+import { swapNetwork } from "@/lib/pages";
 
 export const DEFAULT_NETWORK = "robinhood";
 export const NETWORK_STORAGE_KEY = "gascurve:network";
@@ -33,11 +34,13 @@ export function storeNetwork(name: string): void {
 /**
  * The network from the route, persisted as the last choice. `setNetwork`
  * pushes a history entry; `replaceNetwork` swaps the current one, for
- * redirecting a chain-id route to its canonical name.
+ * redirecting a chain-id route to its canonical name. Both keep the page and
+ * its hash, so switching chains on the Fast Feed tab stays on the Fast Feed tab.
  */
 export function useNetwork(): { network: string; setNetwork: (name: string) => void; replaceNetwork: (name: string) => void } {
   const params = useParams<{ network?: string | string[] }>();
   const router = useRouter();
+  const pathname = usePathname() ?? "/";
   const raw = Array.isArray(params?.network) ? params.network[0] : params?.network;
   const network = isValidNetworkName(raw) ? raw : DEFAULT_NETWORK;
 
@@ -50,18 +53,18 @@ export function useNetwork(): { network: string; setNetwork: (name: string) => v
       if (!isValidNetworkName(name) || name === network) return;
       storeNetwork(name);
       trackEvent("network-switch", { from: network, to: name });
-      router.push(`/${encodeURIComponent(name)}`);
+      router.push(`${swapNetwork(pathname, name)}${window.location.search}${window.location.hash}`);
     },
-    [network, router],
+    [network, pathname, router],
   );
 
   const replaceNetwork = useCallback(
     (name: string) => {
       if (!isValidNetworkName(name) || name === network) return;
       storeNetwork(name);
-      router.replace(`/${encodeURIComponent(name)}`);
+      router.replace(`${swapNetwork(pathname, name)}${window.location.search}${window.location.hash}`);
     },
-    [network, router],
+    [network, pathname, router],
   );
 
   return { network, setNetwork, replaceNetwork };

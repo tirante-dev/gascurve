@@ -388,6 +388,23 @@ func TestPostgresQueries(t *testing.T) {
 	}
 }
 
+func TestPostgresFirstBucket(t *testing.T) {
+	p, mock := newMock(t)
+	ctx := context.Background()
+	mock.ExpectQuery("SELECT bucket_start FROM buckets WHERE chain_id = \\$1 AND resolution = \\$2 AND blocks > 0 ORDER BY bucket_start LIMIT 1").
+		WithArgs(4663, Resolution1h).WillReturnRows(sqlmock.NewRows([]string{"bucket_start"}).AddRow(now.In(time.FixedZone("x", 3600))))
+	if first, ok, err := p.FirstBucket(ctx, 4663, Resolution1h); err != nil || !ok || !first.Equal(now) || first.Location() != time.UTC {
+		t.Fatalf("first %v %t %v", first, ok, err)
+	}
+	mock.ExpectQuery("SELECT bucket_start FROM buckets").WillReturnRows(sqlmock.NewRows([]string{"bucket_start"}))
+	if _, ok, err := p.FirstBucket(ctx, 4663, Resolution1h); err != nil || ok {
+		t.Fatalf("no bucket: %t %v", ok, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPostgresErrors(t *testing.T) {
 	p, mock := newMock(t)
 	ctx := context.Background()
@@ -437,6 +454,7 @@ func TestPostgresErrors(t *testing.T) {
 		{"BatchBuckets", true, func() error { _, err := p.BatchBuckets(ctx, 1, now, now, 0); return err }},
 		{"BlockActivity", true, func() error { _, err := p.BlockActivity(ctx, 1, now, now); return err }},
 		{"ActivityBuckets", true, func() error { _, err := p.ActivityBuckets(ctx, 1, "1m", now, now); return err }},
+		{"FirstBucket", true, func() error { _, _, err := p.FirstBucket(ctx, 1, "1h"); return err }},
 		{"SetActivity", false, func() error { return p.SetActivity(ctx, 1, []Block{{}}) }},
 		{"PruneMinuteActivity", false, func() error { _, err := p.PruneMinuteActivity(ctx, 1, now); return err }},
 		{"InsertTicketPurchases", false, func() error { return p.InsertTicketPurchases(ctx, []TicketPurchase{{}}) }},

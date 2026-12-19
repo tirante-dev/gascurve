@@ -1,6 +1,6 @@
 # Robinhood Chain Gas Explorer — Spec
 
-One-page, auto-updating site that explains Robinhood Chain's multi-constraint gas pricer and shows it working: live per-block numbers plus 1h / 24h / 30d / all indexed history, sourced from the public RPC.
+One-page, auto-updating site that explains Robinhood Chain's multi-constraint gas pricer and shows it working: live per-block numbers plus 1h / 24h / 7d / 30d / 90d / all indexed history, sourced from the public RPC.
 
 Everything in the "Verified facts" sections below was measured live against `https://rpc.mainnet.chain.robinhood.com` on 2026-09-06. Re-verify before shipping; the chain owner changes parameters regularly.
 
@@ -9,7 +9,7 @@ Everything in the "Verified facts" sections below was measured live against `htt
 ## 1. Goals
 
 - Explain the mechanics: why fees can sit at the floor for weeks and then ratchet up for 11 days straight, what a tip buys, where the fees go.
-- Show the mechanics: live decomposition of the base fee into its per-constraint contributions, backlogs draining and filling in real time, and the same series over 1h / 24h / 30d / all indexed history.
+- Show the mechanics: live decomposition of the base fee into its per-constraint contributions, backlogs draining and filling in real time, and the same series over 1h / 24h / 7d / 30d / 90d / all indexed history.
 - Real-time first: the page updates every block-ish (~1 s) without a reload, driven by the viewer's browser polling the public RPC directly.
 - Zero-cost infra: public RPC only, static hosting, one tiny collector for history.
 - Be honest about what is measured vs. reconstructed (see §7).
@@ -146,29 +146,24 @@ Page use: a "poster fees vs. ArbOS-attributed batch-posting cost" panel, batch c
 
 ---
 
-## 4. Page layout (single scrolling page)
+## 4. Page layout (an overview and four tabs)
 
-1. **Hero / live strip** (updates every ~1 s)
-   - Base fee now (gwei) and multiplier over floor; sparkline of last 120 blocks.
-   - Block number, seconds since last block, gas in last block, rolling gas/s (10 s and 60 s).
-   - Base-fee execution illustrations for 21 k child-chain gas and 150 k child-chain gas in ETH and USD. These are fixed-gas illustrations, not guaranteed Nitro transaction totals. They exclude the parent-chain posting cost and say so beside the figures.
-   - "Where the fee goes" mini stacked bar (floor vs. congestion).
-2. **The pricer, live**: on a constraint-model network, one card per constraint shows target, window, backlog (gas and "seconds of target"), and `x_i`, with client-side drain interpolation corrected on each poll. The cards sum to `x`, then `P4(x)`, then the base fee. On a legacy network, the live card and equation use the single legacy backlog, speed limit, inertia, and tolerance instead. An unknown model stays explicitly unavailable.
-3. **Explainer**: model-specific mechanics. Constraint-model networks get the constraint formula, Taylor-vs-exp plot, and burst-vs-sustained animation. Legacy networks get the speed limit, inertia, tolerance, and single-backlog formula. Both paths keep the note on what a tip buys.
-4. **History**: tab bar `1h · 24h · 30d · All indexed` above a linked chart group:
-   - base fee (log scale), with floor line;
-   - stacked per-constraint contribution to `x`;
-   - gas/s vs. each constraint's target;
-   - backlog per constraint;
-   - owner actions as vertical markers with tooltips (constraint changes, min-fee change).
-   A range brush shares x-axis across the group. Hover shows the exact numbers.
-5. **Fee flows**: balances of infra/network accounts over time (from collector samples), plus estimated fees/day computed from `Σ gasUsed × baseFee` per block.
-6. **L1 pricer** (collapsed by default).
-7. **Data & method** footer: what is live, observed, replayed, complete, partial, and not indexed; last collector sample; observed and indexed heads; missing ranges; endpoint, listener, and RPC capacity health.
+Every network has five pages under one shell: a tab bar, one range control (`Live · 1h · 24h · 7d · 30d · 90d · All`) that drives every chart on every tab, the connection state, and the data and method footer. Live draws the block ring where a chart has one; a chart with only buckets draws the last hour.
+
+1. **Overview** (`/{network}`): the gauge reads the whole price, base fee plus the tip of the last minute's median transaction (tippers and non-tippers alike, so the base fee alone while fewer than half tip, read off the tippers' quantiles otherwise), with the base fee and tip drawn as separate stretches of the ring, a dashed stretch to the 90th percentile tip, and the headline split into its two parts. Where tips are off or nobody tipped, it reads the base fee alone and says why. Beside it, the base fee chart at the shared range. Below, one live tile per drill-down and the latest owner action.
+2. **Base fee** (`/{network}/base-fee`):
+   - Hero: base fee and multiplier over floor, the block ring chart, block number, seconds since last block, rolling gas/s (10 s and 60 s), and base-fee execution illustrations for 21 k and 150 k child-chain gas in ETH and USD. These are fixed-gas illustrations, not guaranteed Nitro transaction totals; they exclude the parent-chain posting cost and say so beside the figures.
+   - The pricer, live: on a constraint-model network, one card per constraint shows target, window, backlog (gas and "seconds of target"), and `x_i`, with client-side drain interpolation corrected on each poll. The cards sum to `x`, then `P4(x)`, then the base fee. On a legacy network, the live card and equation use the single legacy backlog, speed limit, inertia, and tolerance instead. An unknown model stays explicitly unavailable.
+   - A one-paragraph model summary linking to the explainer (`/{network}/how-it-works`): constraint formula, Taylor-vs-exp plot and burst-vs-sustained animation, or the legacy speed limit, inertia, tolerance and single-backlog formula. Both keep the note on what a tip buys.
+   - History: base fee (log scale) with floor line, stacked per-constraint contribution to `x`, gas/s vs. each target, backlog per constraint, and owner actions as markers. A zoom brush shares the x-axis across the group.
+   - Owner actions: the decoded timeline.
+3. **Priority fees** (`/{network}/priority-fees`): the live bid ladder, tips per block, the last hour's transactions and top contracts, then tip history at the shared range.
+4. **Fast Feed** (`/{network}/fast-feed`, only on a chain that has one): the current ticket round, then ticket sales at the shared range.
+5. **Fee flows** (`/{network}/fees`): fees per bucket by destination, and the L1 pricer: poster fees against ArbOS-attributed batch cost.
 
 WebSocket connection state describes transport only. End-to-end data health is separate and uses sample age, observed-versus-indexed head lag, series coverage and completeness, degraded reasons, holes, RPC capacity, endpoint state, and the API notification listener where available. A connected socket does not imply healthy or current data.
 
-Time labels are explicit near time-based views. Viewer-facing chart and sample timestamps use local time and say "Local". Owner actions and protocol-effective times use UTC and say "UTC". The wire format remains UTC as specified in `ARCHITECTURE.md`.
+Time labels are explicit near time-based views. Every viewer-facing time is local, and the shell says so once for every page. Owner actions and protocol-effective times show local time with UTC on hover. The wire format remains UTC as specified in `ARCHITECTURE.md`.
 
 Visual rule: green-to-red is not a fee scale. The fee gauge uses a neutral sequential pressure ramp on a clearly labeled logarithmic context from 1× to 100× the floor. A high multiple is descriptive pressure, not inherently good, warning, or critical. Warning colors are reserved for actual data-quality states or an explicit user threshold. Everything must be legible on dark and light.
 
@@ -176,14 +171,14 @@ Visual rule: green-to-red is not a fee scale. The fee gauge uses a neutral seque
 
 ## 5. Data sources by resolution
 
-| Series | 1h | 24h | 30d | All indexed | Source |
-|---|---|---|---|---|---|
-| Base fee per block | every block | 1-min buckets (min/avg/max) | 15-min buckets | 1-h buckets | `eth_feeHistory` (browser for the tail, collector for the rest) |
-| Gas used per block, gas/s | every block | 1-min | 15-min | 1-h | `eth_getBlockByNumber(n,false)` batched (collector) |
-| Backlog / `x_i` per constraint | every block | 1-min | 15-min | 1-h | **Replay** (§6), anchored to live `getGasPricingConstraints` samples |
-| Constraint set | — | — | — | full | `eth_getLogs` on `0x…70` OwnerActs (collector, every 5 min) |
-| L1 pricer, balances | 5 s live | 1-min samples | 15-min | 1-h | precompile / `eth_getBalance` (collector only; no backfill possible) |
-| L1 batch cost, cadence, Ethereum base fee | per batch | per batch | 15-min | 1-h | `batchPostingReportV2` internal txs in 2-tx blocks (collector; fully backfillable) |
+| Series | 1h | 24h | 7d | 30d | 90d | All indexed | Source |
+|---|---|---|---|---|---|---|---|
+| Base fee per block | every block | 1-min buckets (min/avg/max) | 15-min buckets | 15-min buckets | 1-h buckets | 1-h buckets | `eth_feeHistory` (browser for the tail, collector for the rest) |
+| Gas used per block, gas/s | every block | 1-min | 15-min | 15-min | 1-h | 1-h | `eth_getBlockByNumber(n,false)` batched (collector) |
+| Backlog / `x_i` per constraint | every block | 1-min | 15-min | 15-min | 1-h | 1-h | **Replay** (§6), anchored to live `getGasPricingConstraints` samples |
+| Constraint set | - | - | - | - | - | full | `eth_getLogs` on `0x…70` OwnerActs (collector, every 5 min) |
+| L1 pricer, balances | 5 s live | 1-min samples | 15-min | 15-min | 1-h | 1-h | precompile / `eth_getBalance` (collector only; no backfill possible) |
+| L1 batch cost, cadence, Ethereum base fee | per batch | per batch | 15-min | 15-min | 1-h | 1-h | `batchPostingReportV2` internal txs in 2-tx blocks (collector; fully backfillable) |
 
 Volumes: 1h ≈ 38 k blocks, 24h ≈ 0.9 M, 30d ≈ 27 M, indexed history at the time of measurement ≈ 56 M and growing 0.9 M/day.
 

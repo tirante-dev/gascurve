@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_NETWORK } from "@/hooks/useNetwork";
-import { CARD_IMAGE, CARD_SIZE, DEFAULT_SITE_URL, PRIMARY_NETWORK, SITE_DESCRIPTION, SITE_NETWORKS, SITE_TITLE, SITE_URL, absoluteUrl, cardImage, cardPath, networkDisplayName, normalizeSiteUrl, pageMetadata } from "@/lib/seo";
+import { CARD_IMAGE, CARD_SIZE, DEFAULT_SITE_URL, PRIMARY_NETWORK, SITE_DESCRIPTION, SITE_NETWORKS, SITE_TITLE, SITE_URL, absoluteUrl, cardImage, cardPath, networkDisplayName, networkPageMetadata, normalizeSiteUrl, pageMetadata } from "@/lib/seo";
+import { pageHref, PAGES } from "@/lib/pages";
 
 describe("normalizeSiteUrl", () => {
   it("keeps an origin and drops a trailing slash", () => {
@@ -139,5 +140,22 @@ describe("site copy", () => {
 
   it("keeps the description inside the length a search result shows", () => {
     expect(SITE_DESCRIPTION.length).toBeLessThanOrEqual(160);
+  });
+});
+
+describe("networkPageMetadata", () => {
+  it("gives every tab its own title, description and canonical path", () => {
+    const titles = new Set<string>();
+    for (const page of PAGES) {
+      const meta = networkPageMetadata("robinhood", page.id, true);
+      expect(meta.description).toContain("Robinhood Chain");
+      expect(meta.alternates?.canonical).toBe(pageHref("robinhood", page.id));
+      titles.add(String(meta.title));
+    }
+    expect(titles.size).toBe(PAGES.length);
+  });
+
+  it("keeps a chain-id route out of the index", () => {
+    expect(networkPageMetadata("4663", "fees", false).robots).toEqual({ index: false, follow: true });
   });
 });

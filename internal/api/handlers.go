@@ -335,7 +335,7 @@ func (s *Server) handleSeries(w http.ResponseWriter, r *http.Request) {
 	}
 	rng, ok := parseRange(r.URL.Query().Get("range"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, "bad_request", "range must be one of 1h, 24h, 30d, all")
+		writeError(w, http.StatusBadRequest, "bad_request", "range must be one of "+rangeNames)
 		return
 	}
 	series, err := s.buildSeries(r.Context(), n.ChainID, rng)
@@ -406,7 +406,7 @@ func (s *Server) handleBatches(w http.ResponseWriter, r *http.Request) {
 	}
 	rng, ok := parseRange(r.URL.Query().Get("range"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, "bad_request", "range must be one of 1h, 24h, 30d, all")
+		writeError(w, http.StatusBadRequest, "bad_request", "range must be one of "+rangeNames)
 		return
 	}
 	from, to := rng.window(s.now())
@@ -451,7 +451,7 @@ func (s *Server) handleL1(w http.ResponseWriter, r *http.Request) {
 	}
 	rng, ok := parseRange(r.URL.Query().Get("range"))
 	if !ok {
-		writeError(w, http.StatusBadRequest, "bad_request", "range must be one of 1h, 24h, 30d, all")
+		writeError(w, http.StatusBadRequest, "bad_request", "range must be one of "+rangeNames)
 		return
 	}
 	from, to := rng.window(s.now())

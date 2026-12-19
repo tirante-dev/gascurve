@@ -3,15 +3,13 @@
 import { memo, useMemo, useState } from "react";
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useActivity } from "@/hooks/useActivity";
-import { ACTIVITY_RANGES } from "@/lib/api/activity";
 import { formatTipPrice, formatTokenAmount, shareOf } from "@/lib/pga";
 import { coverageNote, feedRows, feedTotals, hasTipPrices, timeTicks, tipRows, type FeedRow, type TipRow } from "@/lib/pgaHistory";
 import type { ActivityRange, ActivitySeries, EthUsd, TicketSeries } from "@/types";
 import { formatDateTime, formatEth, formatInteger, formatSignificant, formatTick } from "@/utils/format";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { Card, ChartFrame, Label, Legend, Section, Stat, TIME_AXIS_RIGHT } from "./primitives";
-import { TopContracts, Usd } from "./PriorityFees";
-import { RangeTabs, type RangeOption } from "./RangeTabs";
+import { BidLadder, TopContracts, Usd } from "./PriorityFees";
 
 const TIPS_COLOR = "var(--series-1)";
 const P50_COLOR = "var(--series-2)";
@@ -19,8 +17,6 @@ const P90_COLOR = "var(--series-3)";
 const TICKETS_COLOR = "var(--series-4)";
 const PRICE_COLOR = "var(--series-2)";
 const CHART_HEIGHT = 200;
-
-const RANGE_OPTIONS: readonly RangeOption<ActivityRange>[] = ACTIVITY_RANGES.map((value) => ({ value, label: value }));
 
 const stepTitle = (t: number) => formatDateTime(t);
 const weiText = (v: unknown) => (typeof v === "string" ? formatTipPrice(v) : "n/a");
@@ -46,7 +42,7 @@ function timeAxis(series: ActivitySeries) {
 
 const TipsChart = memo(function TipsChart({ series, rows }: { series: ActivitySeries; rows: TipRow[] }) {
   return (
-    <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Tips paid per ${formatStep(series.step)} over the last ${series.range}`}>
+    <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Tips paid per ${formatStep(series.step)}, ${rangePhrase(series.range)}`}>
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={rows} margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
           <CartesianGrid vertical={false} />
@@ -62,7 +58,7 @@ const TipsChart = memo(function TipsChart({ series, rows }: { series: ActivitySe
 
 const TipPriceChart = memo(function TipPriceChart({ series, rows }: { series: ActivitySeries; rows: TipRow[] }) {
   return (
-    <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Median and 90th percentile tip per unit of gas over the last ${series.range}`}>
+    <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Median and 90th percentile tip per unit of gas, ${rangePhrase(series.range)}`}>
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={rows} margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
           <CartesianGrid vertical={false} />
@@ -89,7 +85,7 @@ function feedTooltip(feed: TicketSeries): TooltipRow[] {
 const FeedChart = memo(function FeedChart({ series, feed, rows }: { series: ActivitySeries; feed: TicketSeries; rows: FeedRow[] }) {
   const tooltip = useMemo(() => feedTooltip(feed), [feed]);
   return (
-    <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Fast Feed tickets sold and ticket price over the last ${series.range}`}>
+    <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Fast Feed tickets sold and ticket price, ${rangePhrase(series.range)}`}>
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={rows} margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
           <CartesianGrid vertical={false} />
@@ -129,13 +125,13 @@ function Totals({ series, ethUsd, nowMs, tips }: { series: ActivitySeries; ethUs
   );
 }
 
-function FeedCard({ series, feed }: { series: ActivitySeries; feed: TicketSeries }) {
+export function FeedCard({ series, feed }: { series: ActivitySeries; feed: TicketSeries }) {
   const rows = useMemo(() => feedRows(feed, series.start, series.end, series.step), [feed, series.start, series.end, series.step]);
   const totals = useMemo(() => feedTotals(feed), [feed]);
   return (
     <Card className="mt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <Label>Fast Feed tickets, last {series.range}</Label>
+        <Label>Fast Feed tickets, {rangePhrase(series.range)}</Label>
         <span className="num text-xs text-ink-2">
           {formatInteger(totals.tickets)} tickets, {formatTokenAmount(totals.revenue, feed.decimals)} {feed.token}
         </span>
@@ -153,24 +149,48 @@ function FeedCard({ series, feed }: { series: ActivitySeries; feed: TicketSeries
 }
 
 /**
- * What the priority gas auction did over a range: tips, what was bid, who received them and the Fast
- * Feed tickets sold beside it. Draws nothing for an api that does not serve the history yet.
+ * The activity history of a range, keeping the last range that loaded on screen while another loads or
+ * fails, so the page does not collapse under the reader. Only a network that has never answered reads as
+ * null, which is how an older api without the endpoint reads.
  */
-export function PgaHistory({ network, collectTips, ethUsd, nowMs, explorerUrl }: { network: string | null; collectTips: boolean | null; ethUsd: EthUsd | null; nowMs: number; explorerUrl?: string }) {
-  const [range, setRange] = useState<ActivityRange>("24h");
+export function useKeptActivity(network: string | null, range: ActivityRange): { series: ActivitySeries | null; loading: boolean; error: string | null } {
   const state = useActivity(network, range);
-  // The last range that loaded stays up while another loads or fails, so the tabs to switch back stay
-  // with it. Only a network that has never answered draws nothing, which is how an older api reads.
   const [kept, setKept] = useState<{ network: string | null; series: ActivitySeries } | null>(null);
   if (state.data !== null && (kept?.series !== state.data || kept.network !== network)) setKept({ network, series: state.data });
-  const series = state.data ?? (kept?.network === network ? kept.series : null);
+  return { series: state.data ?? (kept?.network === network ? kept.series : null), loading: state.loading, error: state.error };
+}
+
+/**
+ * What the priority gas auction did over the page's range: tips, what was bid and who received them.
+ * Draws nothing for an api that does not serve the history yet.
+ */
+export function PgaHistory({
+  network,
+  range,
+  collectTips,
+  ethUsd,
+  nowMs,
+  explorerUrl,
+  baseFee = null,
+}: {
+  network: string | null;
+  range: ActivityRange;
+  collectTips: boolean | null;
+  ethUsd: EthUsd | null;
+  nowMs: number;
+  explorerUrl?: string;
+  /** The base fee now, which the range's bid ladder reads its tips against; null leaves that column out. */
+  baseFee?: string | null;
+}) {
+  const { series, error } = useKeptActivity(network, range);
   const rows = useMemo(() => (series ? tipRows(series) : []), [series]);
   if (series === null) return null;
   const tips = collectTips !== false;
   const note = coverageNote(series);
   return (
-    <Section id="tips-history" title="Priority fees, history" aside={<RangeTabs options={RANGE_OPTIONS} value={range} onChange={setRange} label="Tip history range" loading={state.loading} />}>
-      {state.error ? <p className="mb-3 text-sm text-critical">Could not load tip history: {state.error}</p> : null}
+    // The range the data is for, which trails the requested one while that loads or after it fails.
+    <Section id="tips-history" title={`Priority fees, ${rangePhrase(series.range)}`}>
+      {error ? <p className="mb-3 text-sm text-critical">Could not load tip history: {error}</p> : null}
       {series.points.length === 0 ? (
         <p className="text-sm text-ink-2">No activity recorded in this range yet.</p>
       ) : (
@@ -199,16 +219,25 @@ export function PgaHistory({ network, collectTips, ethUsd, nowMs, explorerUrl }:
             </div>
           ) : null}
           {tips && series.total ? (
-            <Card className="mt-4">
-              <TopContracts contracts={series.topContracts} total={series.total} explorerUrl={explorerUrl} />
-              {series.topContracts.length === 0 ? <p className="text-sm text-ink-2">Nobody tipped in this range.</p> : null}
-            </Card>
+            <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+              <BidLadder minute={series.total} baseFee={baseFee} window={rangePhrase(series.range)} />
+              <Card>
+                <TopContracts contracts={series.topContracts} total={series.total} explorerUrl={explorerUrl} />
+                {series.topContracts.length === 0 ? <p className="text-sm text-ink-2">Nobody tipped in this range.</p> : null}
+              </Card>
+            </div>
           ) : null}
         </>
       )}
-      {series.fastFeed ? <FeedCard series={series} feed={series.fastFeed} /> : null}
     </Section>
   );
+}
+
+const RANGE_PHRASES: Record<ActivityRange, string> = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", all: "all indexed history" };
+
+/** A range as a heading says it: "last 7 days", "all indexed history". */
+export function rangePhrase(range: ActivityRange): string {
+  return RANGE_PHRASES[range];
 }
 
 /** A step as a reader says it: "15 min", "6 h", "day". */

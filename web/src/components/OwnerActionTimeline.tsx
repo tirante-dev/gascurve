@@ -4,7 +4,7 @@ import { memo } from "react";
 import { parseConstraintArg, rawConstraintArg } from "@/lib/ownerActions";
 import type { OwnerAction } from "@/types";
 import { shortConstraintLabel } from "@/utils/chart";
-import { formatGas, formatGwei, formatInteger, formatUtc, shortHash } from "@/utils/format";
+import { formatDateTime, formatGas, formatGwei, formatInteger, formatUtc, shortHash } from "@/utils/format";
 
 function ArgsView({ action }: { action: OwnerAction }) {
   if (action.method === "setGasPricingConstraints" && Array.isArray(action.args.constraints)) {
@@ -49,7 +49,9 @@ export const OwnerActionTimeline = memo(function OwnerActionTimeline({ actions, 
       {actions.map((a) => (
         <li key={`${a.txHash}-${a.block}`} className="grid gap-2 px-4 py-3 sm:grid-cols-[180px_minmax(0,1fr)]">
           <div className="num text-xs text-ink-3">
-            <div className="text-ink">{formatUtc(a.at)}</div>
+            <div className="text-ink" title={formatUtc(a.at)}>
+              {formatDateTime(a.at)}
+            </div>
             <div>
               block{" "}
               {base ? (

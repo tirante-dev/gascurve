@@ -162,7 +162,9 @@ describe("LiveHero", () => {
     expect(reservedWidth(within(gauge).getByText("19.99"))).toBe("5ch");
     expect(within(gauge).getByTestId("fee-gauge-multiplier")).toHaveClass("text-ink");
     expect(within(gauge).getByText("over floor")).toBeInTheDocument();
-    expect(within(gauge).getByText("Pressure scale · logarithmic 1× to 100×")).toBeInTheDocument();
+    // The scale is explained on hover, not spelled under the gauge.
+    expect(within(gauge).queryByText(/Pressure scale/)).toBeNull();
+    expect(gauge.textContent).toContain("pressure scale, logarithmic 1× to 100× the floor");
     expect([...gauge.querySelectorAll("text")].map((node) => node.textContent)).toEqual(["2×", "10×", "50×"]);
     const gradient = within(gauge).getByTestId("fee-gauge-pressure-gradient");
     expect([...gradient.querySelectorAll("stop")].map((stop) => stop.getAttribute("stop-color"))).toEqual(["var(--seq-5)", "var(--seq-6)", "var(--seq-7)"]);
@@ -475,10 +477,11 @@ describe("LiveHero", () => {
     seriesMock.calls.length = 0;
     const frame = createFrameStore({ nowMs: Date.parse(snapshot.sampledAt) });
     render(<LiveHero network="robinhood" live={{ display: snapshot, frame, resyncing: false }} status="open" model="constraints" />);
-    expect(screen.getByRole("button", { name: "24h" })).toHaveAttribute("aria-pressed", "true");
+    // The page's range bar drives the hero, so it draws no control of its own.
+    expect(screen.queryByRole("group", { name: "Base fee chart range" })).toBeNull();
     expect(seriesMock.calls.at(-1)).toEqual(["robinhood", "24h"]);
     // Back to Live: nothing is asked of the api at all.
-    await userEvent.click(screen.getByRole("button", { name: "Live" }));
+    act(() => setHeroRange("live"));
     expect(window.localStorage.getItem(HERO_RANGE_KEY)).toBe("live");
     expect(seriesMock.calls.at(-1)).toEqual([null, null]);
   });
@@ -808,16 +811,26 @@ describe("DataFooter", () => {
     expect(live).not.toHaveTextContent("one-second sample");
   });
 
-  it("credits tirante.dev with an external link after the version line", () => {
+  it("credits tirante.dev with an external link on the line that stays visible", () => {
     render(<DataFooter snapshot={null} series={null} networkInfo={null} status="open" apiStatus={{ version: "1.2.3", status: "healthy", networks: [] }} now={0} />);
     const link = screen.getByRole("link", { name: "powered by tirante.dev" });
     expect(link).toHaveAttribute("href", "https://tirante.dev");
     expect(link).toHaveAttribute("target", "_blank");
     expect(link.getAttribute("rel")).toContain("noopener");
-    expect(link.parentElement).toHaveClass("text-label");
-    const versions = screen.getByText("versions");
-    expect(versions.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(link).toHaveClass("text-label");
+    expect(link.closest("summary")).not.toBeNull();
     expect(screen.getByText(/api 1.2.3/)).toBeInTheDocument();
+  });
+
+  it("is one line until opened: health, last sample and block, with the detail behind it", async () => {
+    const { container } = render(<DataFooter snapshot={null} series={null} networkInfo={null} status="open" apiStatus={null} now={0} />);
+    const details = container.querySelector("details")!;
+    expect(details.open).toBe(false);
+    expect(within(container.querySelector("summary")!).getByText("Data unknown")).toBeInTheDocument();
+    expect(within(container.querySelector("summary")!).getByText("last sample unknown")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("Data and method details"));
+    expect(details.open).toBe(true);
+    expect(screen.getByText("What is live")).toBeInTheDocument();
   });
 
   it("says off scale rather than quoting int64 max, and counts one bucket as one", () => {
@@ -857,7 +870,7 @@ describe("HistoryTabs", () => {
     render(<HistoryTabs range="24h" onChange={onChange} loading />);
     expect(screen.getByRole("button", { name: "24h" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("updating")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "All indexed" }));
+    await userEvent.click(screen.getByRole("button", { name: "All" }));
     expect(onChange).toHaveBeenCalledWith("all");
   });
 
@@ -870,7 +883,7 @@ describe("HistoryTabs", () => {
     const group = screen.getByRole("group", { name: "History range" });
     // Every option is in the tab order and says whether it is on.
     const options = within(group).getAllByRole("button");
-    expect(options.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "false", "false"]);
+    expect(options.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "false", "false", "false", "false"]);
     expect(options.every((b) => b.tabIndex === 0)).toBe(true);
     // It wraps inside its container rather than overflowing a phone.
     expect(group).toHaveClass("flex-wrap");
@@ -923,7 +936,8 @@ describe("OwnerActionTimeline", () => {
     expect(screen.getByText("n: 3")).toBeInTheDocument();
     expect(screen.getByText("oops")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "53,578,754" })).toHaveAttribute("href", "https://explorer.example/block/53578754");
-    expect(screen.getByText("2026-09-03 17:08 UTC")).toBeInTheDocument();
+    // Local like every other time on the site, with UTC a hover away.
+    expect(screen.getByTitle("2026-09-03 17:08 UTC")).toBeInTheDocument();
   });
   it("shows loading, empty and error states", () => {
     const { rerender } = render(<OwnerActionTimeline actions={null} loading error={null} />);

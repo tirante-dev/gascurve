@@ -8,6 +8,7 @@ const replaceMock = vi.fn();
 let routeParams: { network?: string | string[] } = { network: "robinhood" };
 vi.mock("next/navigation", () => ({
   useParams: () => routeParams,
+  usePathname: () => `/${routeParams.network ?? ""}`,
   useRouter: () => ({ push: pushMock, replace: replaceMock }),
 }));
 

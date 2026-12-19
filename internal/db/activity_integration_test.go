@@ -218,6 +218,12 @@ func TestIntegrationFillActivity(t *testing.T) {
 	}
 	sameActivity(t, "a bucket counted differently", hours[0].Activity, Activity{})
 	sameActivity(t, "a matching bucket", hours[1].Activity, tippedRecord(1))
+	if first, ok, err := p.FirstBucket(ctx, testChain, Resolution1h); err != nil || !ok || !first.Equal(base) {
+		t.Fatalf("first hour %v %t %v", first, ok, err)
+	}
+	if _, ok, err := p.FirstBucket(ctx, testChain+1000, Resolution1h); err != nil || ok {
+		t.Fatalf("a chain without buckets has no first: %t %v", ok, err)
+	}
 
 	// A record already stored is never replaced, and an unknown one is never written.
 	fills = []ActivityFill{{Start: second, Blocks: 120, Activity: tippedRecord(3)}, {Start: base, Blocks: 120}}

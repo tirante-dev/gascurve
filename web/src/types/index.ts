@@ -3,7 +3,7 @@
 
 export type PricerModel = "constraints" | "legacy" | "unknown";
 
-export type SeriesRange = "1h" | "24h" | "30d" | "all";
+export type SeriesRange = "1h" | "24h" | "7d" | "30d" | "90d" | "all";
 
 export type SeriesResolution = "block" | "5s" | "1m" | "15m" | "1h";
 
@@ -161,7 +161,8 @@ export type FastFeed = {
 };
 
 /** The ranges /activity serves, each read at one bucket resolution and merged into its step. */
-export type ActivityRange = "1h" | "24h" | "7d" | "30d" | "90d";
+/** The same six ranges as the series: one range control drives every page. */
+export type ActivityRange = SeriesRange;
 
 /** One step of activity history. `activity` is null when a block in the step has no aggregated receipts. */
 export type ActivityPoint = { t: number; blocks: number; activity: ActivityWindow | null };

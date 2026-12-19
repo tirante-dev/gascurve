@@ -7,12 +7,13 @@
 import { isSeriesRange } from "@/lib/api/series";
 import { isHeroRange } from "@/lib/hero";
 import type { HeroRange } from "@/lib/hero";
+import { pageHref, SECTION_PAGE } from "@/lib/pages";
 import type { SeriesRange } from "@/types";
 
 /**
- * The section of the network page a chart lives in, which is where its
- * enlarged view links back to. Every one of these is the id of a Section on
- * the network page, so `/robinhood#history` lands on the chart's own row.
+ * The section a chart lives in, which is where its enlarged view links back
+ * to. Every one of these is the id of a Section on one of the network's pages
+ * (SECTION_PAGE says which), so the back link lands on the chart's own row.
  */
 export const CHART_SECTIONS = ["live", "pricer", "history", "fees", "l1", "explainer"] as const;
 
@@ -154,9 +155,12 @@ export function chartView(id: ChartViewId): ChartView {
   return view;
 }
 
-/** Where a chart's enlarged view links back to: its own row on the network page. */
-export function chartBackHref(network: string, view: ChartView): string {
-  return `/${encodeURIComponent(network)}#${view.section}`;
+/**
+ * Where a chart's enlarged view links back to: its own row on the page that holds it, at `range` when
+ * the reader picked one here that the page's shared control does not already show.
+ */
+export function chartBackHref(network: string, view: ChartView, range: string | null = null): string {
+  return pageHref(network, SECTION_PAGE[view.section] ?? "overview", view.section, range === null ? "" : `?range=${encodeURIComponent(range)}`);
 }
 
 /**
