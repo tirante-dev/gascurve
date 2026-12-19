@@ -920,10 +920,13 @@ export class MockWorld {
   series(range: SeriesRange, now: number): Series {
     const spec = RANGE_SPEC[range];
     const from = range === "all" ? this.startAt : now - spec.span;
+    // The api serves buckets starting at or after the window's start, so the one the window opens
+    // inside is left out rather than cut. A bucket is partial only at the collector's start and at now.
+    const bucketsFrom = range === "all" ? from : Math.ceil(from / spec.seconds) * spec.seconds;
     const buckets = new Map<number, WorldRecord & { duration: number }>();
     for (let i = this.records.length - 1; i >= 0; i--) {
       const r = this.records[i];
-      if (r.t < from) break;
+      if (r.t < bucketsFrom) break;
       const start = alignDown(r.t, spec.seconds);
       const acc = buckets.get(start);
       if (!acc) {
@@ -954,7 +957,7 @@ export class MockWorld {
     const units = new Map<number, { compute: number; covered: number }>();
     for (let i = this.records.length - 1; i >= 0; i--) {
       const r = this.records[i];
-      if (r.t < from) break;
+      if (r.t < bucketsFrom) break;
       if (r.dt <= 0) continue;
       const at = alignDown(r.t, spec.spread);
       const unit = units.get(at) ?? { compute: 0, covered: 0 };

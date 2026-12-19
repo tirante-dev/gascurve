@@ -227,13 +227,15 @@ describe("mock world", () => {
     expect(all.points[0].constraintSetId).toBe(1);
     expect(all.points[all.points.length - 1].backlogs).toHaveLength(2);
     // What the collector has of each bucket. A whole bucket is whole; the one
-    // in progress at the right edge and the one the range's start cuts into
-    // carry the share that was indexed, and every sum in them is a sum over
-    // that share alone.
+    // in progress at the right edge carries the share that was indexed, and
+    // every sum in it is a sum over that share alone. As the api does, the
+    // range starts at the first bucket boundary inside it rather than cutting
+    // the bucket the start falls in.
     expect(hour.points.every((p) => p.coverage !== null && p.coverage > 0 && p.coverage <= 1)).toBe(true);
-    expect(month.points[0].coverage).toBeCloseTo(2 / 3, 6);
+    expect(month.points[0].coverage).toBe(1);
+    expect(month.points[0].t).toBeGreaterThanOrEqual(month.from);
     expect(month.points[month.points.length - 1].coverage).toBeCloseTo(1 / 3, 6);
-    expect(month.points.slice(1, -1).every((p) => p.coverage === 1)).toBe(true);
+    expect(month.points.slice(0, -1).every((p) => p.coverage === 1)).toBe(true);
     expect(all.points[all.points.length - 1].coverage).toBeLessThan(1);
     // The long-window backlog is reset to the starting value at the Sep 3 owner action.
     const sep3 = isoToUnix("2026-09-03T17:08:00Z");
