@@ -1,6 +1,6 @@
 // Transactions and tips for the mock world, derived from each block's gas so every view of a block agrees.
 
-import type { Activity, ActivityWindow, BlockActivity, BlockPoint, FastFeed } from "@/types";
+import type { Activity, ActivityRange, ActivitySeries, ActivityWindow, BlockActivity, BlockPoint, FastFeed } from "@/types";
 
 const TX_GAS = 45_000;
 const HOUR_S = 3_600;
@@ -64,5 +64,55 @@ export function mockFastFeed(now: number): FastFeed {
     roundEndAt: new Date((round + 1) * HOUR_S * 1000).toISOString(), roundSeconds: HOUR_S, price: price.toString(),
     roundSold: sold, roundTarget: 25, roundMax: 200,
     totals: { tickets: 102 + sold, buyers: 12, revenue: (price * BigInt(102 + sold)).toString(), dayRevenue: (price * BigInt(98 + sold)).toString() },
+  };
+}
+
+const RANGE_STEPS: Record<ActivityRange, [duration: number, step: number, resolution: string]> = {
+  "1h": [HOUR_S, 60, "1m"],
+  "24h": [24 * HOUR_S, 900, "15m"],
+  "7d": [7 * 24 * HOUR_S, HOUR_S, "1h"],
+  "30d": [30 * 24 * HOUR_S, 6 * HOUR_S, "1h"],
+  "90d": [90 * 24 * HOUR_S, 24 * HOUR_S, "1h"],
+};
+
+/** A step's activity, from a block's worth scaled up. `roll` is uniform in [0, 1). */
+function stepWindow(step: number, roll: number): ActivityWindow {
+  const block: BlockPoint = { number: 0, ts: 0, gasUsed: 4_000_000, baseFee: "20000000", activity: mockBlockActivity(4_000_000, roll) } as BlockPoint;
+  return windowOf([block], step / 4);
+}
+
+/**
+ * The activity history of a range, as the api merges it. The oldest twelfth of the longest ranges is
+ * unknown, the way history stored before receipts were aggregated reads until it is backfilled.
+ */
+export function mockActivitySeries(range: ActivityRange, now: number, roll: (i: number) => number): ActivitySeries {
+  const [duration, step, resolution] = RANGE_STEPS[range];
+  const start = Math.floor((now - duration) / step) * step;
+  const points: ActivitySeries["points"] = [];
+  const unknownBefore = duration >= 30 * 24 * HOUR_S ? start + duration / 12 : start;
+  let [blocks, knownBlocks] = [0, 0];
+  for (let t = start; t <= now; t += step) {
+    const n = step * 4;
+    blocks += n;
+    if (t < unknownBefore) {
+      points.push({ t, blocks: n, activity: null });
+      continue;
+    }
+    knownBlocks += n;
+    points.push({ t, blocks: n, activity: stepWindow(step, roll(t / step)) });
+  }
+  const latest = knownBlocks === 0 ? null : stepWindow(knownBlocks / 4, roll(0));
+  const feed = mockFastFeed(now);
+  const sales = points.filter((_, i) => i % 3 === 0).map((p) => ({
+    t: p.t, tickets: 1 + Math.floor(roll(p.t) * 20), buyers: 1 + Math.floor(roll(p.t + 1) * 5),
+    revenue: (BigInt(feed.price) * 3n).toString(), priceMin: feed.price, priceMax: (BigInt(feed.price) + 1_000_000_000_000n).toString(),
+  }));
+  return {
+    range, resolution, step, start, end: now + 1, points, blocks, knownBlocks,
+    total: latest,
+    topContracts: latest === null || latest.tipped === 0 ? [] : [
+      { address: "0x65050a9b7e5075a2ba5ced7b1b64ee66262c40dc", txs: Math.round(latest.txs * 0.2), tipped: Math.round(latest.tipped * 0.3), gasUsed: 5_000_000, tipsWei: ((BigInt(latest.tipsWei) * 34n) / 100n).toString() },
+    ],
+    fastFeed: { token: feed.token, decimals: feed.decimals, points: sales },
   };
 }

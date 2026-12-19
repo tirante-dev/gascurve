@@ -261,6 +261,21 @@ func (f *Follower) runHistory(ctx context.Context) {
 			}
 			continue
 		}
+		if back == BackfillDone {
+			// Only behind a finished backfill: an hour it is still folding into would count short.
+			back, err = f.ActivityStep(ctx)
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				f.observeLoop(loopHistory, start, err)
+				f.log.Warn("activity backfill error", "err", err.Error())
+				if err := f.sleep(ctx, restartDelay); err != nil {
+					return
+				}
+				continue
+			}
+		}
 		f.observeLoop(loopHistory, start, err)
 		switch back {
 		case BackfillDone, BackfillIdle:

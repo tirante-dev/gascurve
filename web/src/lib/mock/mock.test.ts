@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/core";
 import { baseFeeFromExponent, constraintExponentBips, contributionsBips, step, toState } from "@/lib/pricer";
-import type { BatchSeries, BlockPoint, ConstraintsResponse, L1Series, LiveSnapshot, Network, OwnerAction, Series, ServerMessage, StatusResponse } from "@/types";
+import type { ActivitySeries, BatchSeries, BlockPoint, ConstraintsResponse, L1Series, LiveSnapshot, Network, OwnerAction, Series, ServerMessage, StatusResponse } from "@/types";
 import { findMockDef, findMockWorld, MOCK_NETWORKS, MockWebSocket, mockNow, mockRequest, resetMockWorlds } from "./index";
 import { Demand, hash01, isoToUnix, MockWorld } from "./world";
 import { ROBINHOOD } from "./defs";
@@ -535,6 +535,12 @@ describe("mockRequest", () => {
     expect(actions).toHaveLength(6);
     expect((await mockRequest<{ range: string }>("/networks/robinhood/batches", { range: "30d" })).range).toBe("30d");
     expect((await mockRequest<{ range: string }>("/networks/robinhood/l1", { range: "1h" })).range).toBe("1h");
+    const activity = await mockRequest<ActivitySeries>("/networks/arbitrum-one/activity", { range: "7d" });
+    expect(activity.range).toBe("7d");
+    expect(activity.points.length).toBeGreaterThan(160);
+    expect(activity.fastFeed?.points.length).toBeGreaterThan(0);
+    expect((await mockRequest<ActivitySeries>("/networks/robinhood/activity")).range).toBe("24h");
+    await expect(mockRequest("/networks/robinhood/activity", { range: "all" })).rejects.toMatchObject({ status: 400 });
     const status = await mockRequest<StatusResponse>("/status");
     expect(status.networks).toHaveLength(3);
     expect(status.version).toBe("0.0.0-mock");

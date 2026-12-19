@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ACTIVITY_RANGES, getActivity, isActivityRange } from "./activity";
 import { getBatches } from "./batches";
 import { getConstraints, getOwnerActions } from "./constraints";
 import { getL1 } from "./l1";
@@ -16,6 +17,15 @@ function calledUrl(fetchImpl: ReturnType<typeof jsonFetch>): string {
 
 describe("endpoint modules", () => {
   afterEach(() => vi.unstubAllEnvs());
+
+  it("asks /activity for a range", async () => {
+    const fetchImpl = jsonFetch({});
+    await getActivity("arbitrum-one", "90d", { fetchImpl });
+    expect(calledUrl(fetchImpl)).toBe("http://localhost:8080/api/v1/networks/arbitrum-one/activity?range=90d");
+    expect(ACTIVITY_RANGES).toEqual(["1h", "24h", "7d", "30d", "90d"]);
+    expect(isActivityRange("7d")).toBe(true);
+    expect(isActivityRange("all")).toBe(false);
+  });
 
   it("call the documented paths", async () => {
     const fetchImpl = jsonFetch([]);

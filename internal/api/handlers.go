@@ -517,6 +517,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		ns.Last429At = optString(st, db.StateLast429At)
 		ns.BackfillCursor = optString(st, db.StateBackfillCursor)
+		ns.ActivityBackfill = optString(st, db.StateActivityBackfill)
 		ns.ArbOSVersion = optString(st, db.StateArbOSVersion)
 		ns.Holes, err = s.holesStatus(r.Context(), n.ChainID, st)
 		if err != nil {

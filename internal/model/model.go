@@ -622,24 +622,25 @@ type CollectorTelemetry struct {
 // NetworkStatus is the collector status of one network. HeadAt,
 // LagSeconds and LastSampleAt are null before the first head.
 type NetworkStatus struct {
-	Name            string              `json:"name"`
-	ChainID         uint64              `json:"chainId"`
-	Enabled         bool                `json:"enabled"`
-	HeadBlock       uint64              `json:"headBlock"`
-	HeadAt          *string             `json:"headAt"`
-	LagSeconds      *int64              `json:"lagSeconds"`
-	LastSampleAt    *string             `json:"lastSampleAt"`
-	LastError       *string             `json:"lastError"`
-	RateLimitEvents uint64              `json:"rateLimitEvents"`
-	Last429At       *string             `json:"last429At"`
-	BackfillCursor  *string             `json:"backfillCursor"`
-	ArbOSVersion    *string             `json:"arbosVersion"`
-	Degraded        bool                `json:"degraded"`
-	Capacity        RPCCapacity         `json:"capacity"`
-	Holes           HolesStatus         `json:"holes"`
-	Status          string              `json:"status"`
-	DegradedReasons []string            `json:"degradedReasons"`
-	Collector       *CollectorTelemetry `json:"collector"`
+	Name             string              `json:"name"`
+	ChainID          uint64              `json:"chainId"`
+	Enabled          bool                `json:"enabled"`
+	HeadBlock        uint64              `json:"headBlock"`
+	HeadAt           *string             `json:"headAt"`
+	LagSeconds       *int64              `json:"lagSeconds"`
+	LastSampleAt     *string             `json:"lastSampleAt"`
+	LastError        *string             `json:"lastError"`
+	RateLimitEvents  uint64              `json:"rateLimitEvents"`
+	Last429At        *string             `json:"last429At"`
+	BackfillCursor   *string             `json:"backfillCursor"`
+	ActivityBackfill *string             `json:"activityBackfill"`
+	ArbOSVersion     *string             `json:"arbosVersion"`
+	Degraded         bool                `json:"degraded"`
+	Capacity         RPCCapacity         `json:"capacity"`
+	Holes            HolesStatus         `json:"holes"`
+	Status           string              `json:"status"`
+	DegradedReasons  []string            `json:"degradedReasons"`
+	Collector        *CollectorTelemetry `json:"collector"`
 	EndpointsStatus
 }
 

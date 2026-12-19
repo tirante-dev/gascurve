@@ -98,6 +98,7 @@ func seed(t *testing.T) *dbtest.MemStore {
 	must(s.SetState(ctx, robinhood, db.StateLast429At, "2026-09-06T07:00:00Z"))
 	must(s.SetState(ctx, robinhood, db.StateArbOSVersion, "61"))
 	must(s.SetState(ctx, robinhood, db.StateBackfillCursor, `{"done":true}`))
+	must(s.SetState(ctx, robinhood, db.StateActivityBackfill, `{"done":false}`))
 	must(s.SetState(ctx, robinhood, db.StateRPCCapacity, `{"configuredCallsPerSecond":4,"requiredCallsPerSecond":7.5,"observedCallsPerSecond":4,"headroomCallsPerSecond":-3.5,"saturated":true,"at":"2026-09-06T07:19:59Z","checkpointError":false}`))
 	must(s.SetState(ctx, robinhood, db.StateEndpoints, `{"activeEndpoint":1,"failovers":3,"endpoints":[{"index":0,"ws":false,"archive":false,"disabled":true,"error":"reports chain id 1, configured 4663"},{"index":1,"ws":true,"archive":true,"disabled":false,"error":null}]}`))
 	must(s.SetState(ctx, testnet, db.StateEndpoints, `not json`))
@@ -391,6 +392,9 @@ func TestEndpoints(t *testing.T) {
 			rh := s.Networks[0]
 			if rh.RateLimitEvents != 4 || rh.Last429At == nil || *rh.Last429At != "2026-09-06T07:00:00Z" || rh.ArbOSVersion == nil || rh.BackfillCursor == nil || rh.LagSeconds == nil || *rh.LagSeconds != 1 || rh.LastSampleAt == nil {
 				t.Fatalf("status robinhood: %+v", rh)
+			}
+			if rh.ActivityBackfill == nil || *rh.ActivityBackfill != `{"done":false}` || s.Networks[1].ActivityBackfill != nil {
+				t.Fatalf("status activity backfill: %v, %v", rh.ActivityBackfill, s.Networks[1].ActivityBackfill)
 			}
 			if !rh.Capacity.Saturated || rh.Capacity.RequiredCallsPerSecond != 7.5 || rh.Capacity.HeadroomCallsPerSecond == nil || *rh.Capacity.HeadroomCallsPerSecond != -3.5 {
 				t.Fatalf("status capacity: %+v", rh.Capacity)

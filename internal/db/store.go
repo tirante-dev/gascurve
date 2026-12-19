@@ -280,12 +280,18 @@ type Store interface {
 	SetActivity(ctx context.Context, chainID uint64, blocks []Block) error
 	BlockActivity(ctx context.Context, chainID uint64, after, through time.Time) ([]Activity, error)
 	ActivityBuckets(ctx context.Context, chainID uint64, resolution string, from, to time.Time) ([]ActivityBucket, error)
+	// NewestActivityGap counts a 1m bucket only from minutesFrom on.
+	NewestActivityGap(ctx context.Context, chainID uint64, from, to, minutesFrom time.Time) (time.Time, bool, error)
+	// FillActivity writes only onto buckets with no activity and exactly the blocks counted.
+	FillActivity(ctx context.Context, chainID uint64, resolution string, fills []ActivityFill) error
 	// PruneMinuteActivity clears the activity of 1m buckets starting before t, keeping the buckets.
 	PruneMinuteActivity(ctx context.Context, chainID uint64, before time.Time) (int64, error)
 
 	InsertTicketPurchases(ctx context.Context, rows []TicketPurchase) error
 	// TicketTotals sums the recorded sales, with the tickets of one round and the revenue after since.
 	TicketTotals(ctx context.Context, chainID, round uint64, since time.Time) (TicketTotals, error)
+
+	TicketBuckets(ctx context.Context, chainID uint64, from, to time.Time, step time.Duration) ([]TicketBucket, error)
 
 	// FoldBuckets adds partial buckets into the stored rows.
 	FoldBuckets(ctx context.Context, buckets []Bucket) error

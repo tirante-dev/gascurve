@@ -21,6 +21,7 @@ import { NetworkSwitcher } from "./NetworkSwitcher";
 import { OwnerActionTimeline } from "./OwnerActionTimeline";
 import { HowItWorksLink, PageHeader } from "./PageHeader";
 import { PricerEquation } from "./PricerEquation";
+import { PgaHistory } from "./PgaHistory";
 import { PriorityFees } from "./PriorityFees";
 import { Prose, Section } from "./primitives";
 import { SeriesCharts } from "./SeriesCharts";
@@ -78,6 +79,7 @@ const SECTION_LINKS = [
   ["live", "Live"],
   // PriorityFees renders nothing until the tick carries activity, so its link is dropped with it.
   ["tips", "Tips"],
+  ["tips-history", "Tip history"],
   ["pricer", "Pricer"],
   ["explainer", "Explainer"],
   ["history", "History"],
@@ -184,7 +186,7 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
         </div>
         <nav aria-label="Dashboard sections" className="-mx-4 mb-4 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6">
           <ul className="flex w-max gap-2">
-            {SECTION_LINKS.filter(([id]) => id !== "tips" || snapshot?.activity).map(([id, label]) => (
+            {SECTION_LINKS.filter(([id]) => (id !== "tips" && id !== "tips-history") || snapshot?.activity).map(([id, label]) => (
               <li key={id}>
                 <a href={`#${id}`} className="vw-control flex min-h-11 items-center px-3 py-2 text-xs font-medium text-ink-2 hover:text-ink">
                   {label}
@@ -223,6 +225,7 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
         </div>
 
         <PriorityFees snapshot={snapshot} blocks={live.recentBlocks} explorerUrl={info?.explorerUrl} />
+        <PgaHistory network={name} collectTips={snapshot?.activity?.collectTips ?? null} ethUsd={snapshot?.ethUsd ?? null} nowMs={snapshot ? Date.parse(snapshot.sampledAt) : 0} explorerUrl={info?.explorerUrl} />
 
         <Section id="pricer" title="The pricer, live">
           <ParameterChangeNotice action={changed} />

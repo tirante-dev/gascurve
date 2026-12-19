@@ -79,6 +79,10 @@ const (
 	// and stays finished. The key replaced poster_gas_repair when activity was
 	// added, which is what makes a finished pass run again for it.
 	StateReceiptRepair = "receipt_repair"
+	// StateActivityBackfill is the activity backfill's cursor ({"top","below","floor","done"}): the
+	// hours in [floor, below) still to be examined, newest first, and the prune frontier the pass
+	// started from. See docs/ARCHITECTURE.md.
+	StateActivityBackfill = "activity_backfill"
 	// StateFastFeedCursor is the last block scanned for ticket purchases.
 	StateFastFeedCursor = "fast_feed_cursor"
 	// StateLiveActivity is the activity and ticket sale of the last tick, as model.LiveActivity.

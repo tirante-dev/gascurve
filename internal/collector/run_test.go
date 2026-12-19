@@ -593,6 +593,7 @@ func TestEveryHistoryGateHasAFloor(t *testing.T) {
 		"recovery": f.recoveryMustWait,
 		"repair":   f.repairMustWait,
 		"backfill": f.backfillMustWait,
+		"activity": f.activityMustWait,
 	}
 	for _, busy := range []func(){
 		func() { f.rewinding.Store(true) },

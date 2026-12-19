@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tirante-dev/gascurve/internal/activity"
 	"github.com/tirante-dev/gascurve/internal/db"
 	"github.com/tirante-dev/gascurve/internal/model"
 	"github.com/tirante-dev/gascurve/internal/nitro"
@@ -185,8 +184,8 @@ func (f *Follower) attachActivity(ctx context.Context, s db.Store, snap *model.L
 	}
 	hour := db.MergeActivity(parts...)
 	snap.Activity = &model.Activity{
-		CollectTips: tips, Minute: activityWindow(db.MergeActivity(blocks...).Record), Hour: activityWindow(hour.Record),
-		TopContracts: topContracts(hour.Record),
+		CollectTips: tips, Minute: model.ActivityWindowOf(db.MergeActivity(blocks...).Record), Hour: model.ActivityWindowOf(hour.Record),
+		TopContracts: model.TopContracts(hour.Record, liveContracts),
 	}
 	if len(minutes) > 0 && hour.Record != nil {
 		since := minutes[0].Start.UTC().Format(time.RFC3339)
@@ -200,54 +199,6 @@ func (f *Follower) attachActivity(ctx context.Context, s db.Store, snap *model.L
 		return err
 	}
 	return s.SetState(ctx, f.chainID, db.StateLiveActivity, string(raw))
-}
-
-func activityWindow(r *activity.Record) *model.ActivityWindow {
-	if r == nil {
-		return nil
-	}
-	w := &model.ActivityWindow{
-		Txs: r.Txs, Failed: r.Failed, Tipped: r.Tipped, TippedFailed: r.TippedFailed, Creates: r.Creates,
-		Senders: r.Senders.Count(), Tippers: r.Tippers.Count(),
-		FeesWei: r.FeeWei.String(), TipsWei: r.TipWei.String(), FailedTipsWei: r.FailedTipWei.String(), SwapTipsWei: r.SwapTipWei.String(),
-		MedianTipWei: quantile(r.TipPaid, 50), MedianFeeWei: quantile(r.FeePaid, 50),
-	}
-	if r.Tipped > 0 {
-		at := func(p uint64) string {
-			v, _ := r.TipPrice.Quantile(p)
-			return strconv.FormatUint(min(v, r.TipMax), 10)
-		}
-		w.TipPrice = &model.TipPrice{P25: at(25), P50: at(50), P75: at(75), P90: at(90), P99: at(99), Max: strconv.FormatUint(r.TipMax, 10)}
-	}
-	return w
-}
-
-func quantile(h activity.Hist, p uint64) *string {
-	v, ok := h.Quantile(p)
-	if !ok {
-		return nil
-	}
-	s := strconv.FormatUint(v, 10)
-	return &s
-}
-
-func topContracts(r *activity.Record) []model.ContractActivity {
-	out := []model.ContractActivity{}
-	if r == nil {
-		return out
-	}
-	for _, c := range r.TopByTips(liveContracts) {
-		if c.TipWei.Sign() == 0 {
-			break
-		}
-		m := model.ContractActivity{Txs: c.Txs, Tipped: c.Tipped, GasUsed: c.Gas, TipsWei: c.TipWei.String()}
-		if c.Address != (activity.Address{}) {
-			a := nitro.EncodeHex(c.Address[:])
-			m.Address = &a
-		}
-		out = append(out, m)
-	}
-	return out
 }
 
 // fastFeedModel joins the round the slow loop read with the purchases recorded since, so a sale shows

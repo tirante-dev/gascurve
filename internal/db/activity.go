@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"math"
@@ -221,6 +222,68 @@ func (p *Postgres) SetActivity(ctx context.Context, chainID uint64, blocks []Blo
 	return nil
 }
 
+// ActivityFill is a record merged from exactly Blocks blocks, for the bucket starting at Start.
+type ActivityFill struct {
+	Start    time.Time
+	Blocks   int64
+	Activity Activity
+}
+
+// NewestActivityGap returns the start of the newest bucket over [from, to) that holds blocks but no
+// activity, a 1m bucket only from minutesFrom on, since older minutes are cleared by prune anyway.
+func (p *Postgres) NewestActivityGap(ctx context.Context, chainID uint64, from, to, minutesFrom time.Time) (time.Time, bool, error) {
+	// One backward seek on the primary key per resolution: a single query over all three cannot use
+	// the key's order, so it would sort every bucket in the window on each hour of the pass.
+	row, err := getOne[struct {
+		Start sql.NullTime `db:"bucket_start"`
+	}](ctx, p, `
+		SELECT max(bucket_start) AS bucket_start FROM (
+			(SELECT bucket_start FROM buckets WHERE chain_id = $1 AND resolution = $4
+				AND bucket_start >= $2 AND bucket_start < $3 AND blocks > 0 AND activity IS NULL
+				ORDER BY bucket_start DESC LIMIT 1)
+			UNION ALL
+			(SELECT bucket_start FROM buckets WHERE chain_id = $1 AND resolution = $5
+				AND bucket_start >= $2 AND bucket_start < $3 AND blocks > 0 AND activity IS NULL
+				ORDER BY bucket_start DESC LIMIT 1)
+			UNION ALL
+			(SELECT bucket_start FROM buckets WHERE chain_id = $1 AND resolution = $6
+				AND bucket_start >= GREATEST($2, $7) AND bucket_start < $3 AND blocks > 0 AND activity IS NULL
+				ORDER BY bucket_start DESC LIMIT 1)
+		) newest`, chainID, from, to, Resolution1h, Resolution15m, Resolution1m, minutesFrom)
+	if err != nil || row == nil || !row.Start.Valid {
+		return time.Time{}, false, err
+	}
+	return row.Start.Time.UTC(), true, nil
+}
+
+// FillActivity writes each record onto its bucket only while that bucket has none and still holds
+// exactly the blocks the record was merged from, so a window that has changed since is left alone.
+func (p *Postgres) FillActivity(ctx context.Context, chainID uint64, resolution string, fills []ActivityFill) error {
+	starts, blocks, raw := make([]time.Time, 0, len(fills)), make([]int64, 0, len(fills)), make([][]byte, 0, len(fills))
+	for _, f := range fills {
+		if f.Activity.Record == nil {
+			continue
+		}
+		enc, err := f.Activity.Encode()
+		if err != nil {
+			return err
+		}
+		starts, blocks, raw = append(starts, f.Start), append(blocks, f.Blocks), append(raw, enc)
+	}
+	if len(starts) == 0 {
+		return nil
+	}
+	if _, err := p.exec(ctx, `
+		UPDATE buckets SET activity = v.activity
+		FROM (SELECT unnest($3::TIMESTAMPTZ[]) AS bucket_start, unnest($4::BIGINT[]) AS blocks, unnest($5::BYTEA[]) AS activity) v
+		WHERE buckets.chain_id = $1 AND buckets.resolution = $2 AND buckets.bucket_start = v.bucket_start
+			AND buckets.blocks = v.blocks AND buckets.activity IS NULL`,
+		chainID, resolution, pq.Array(starts), pq.Array(blocks), pq.ByteaArray(raw)); err != nil {
+		return fmt.Errorf("fill %s activity: %w", resolution, err)
+	}
+	return nil
+}
+
 // PruneMinuteActivity clears the activity of 1m buckets before t. No range reads minutes that old, and
 // they would be most of what the column stores.
 func (p *Postgres) PruneMinuteActivity(ctx context.Context, chainID uint64, before time.Time) (int64, error) {
@@ -249,6 +312,31 @@ func (p *Postgres) InsertTicketPurchases(ctx context.Context, rows []TicketPurch
 		}
 	}
 	return nil
+}
+
+// TicketBucket is the Fast Feed sales of one step. Amounts are in the contract's token.
+type TicketBucket struct {
+	T        time.Time `db:"t"`
+	Tickets  uint64    `db:"tickets"`
+	Buyers   uint64    `db:"buyers"`
+	Revenue  Wei       `db:"revenue"`
+	PriceMin Wei       `db:"price_min"`
+	PriceMax Wei       `db:"price_max"`
+}
+
+// TicketBuckets aggregates the recorded sales over [from, to) in steps aligned to the unix epoch,
+// ascending, leaving out steps with no sale.
+func (p *Postgres) TicketBuckets(ctx context.Context, chainID uint64, from, to time.Time, step time.Duration) ([]TicketBucket, error) {
+	out, err := selectAll[TicketBucket](ctx, p, `
+		SELECT to_timestamp(floor(extract(epoch FROM ts) / $4) * $4) AS t,
+			sum(tickets)::BIGINT AS tickets, count(DISTINCT buyer) AS buyers,
+			sum(price * tickets) AS revenue, min(price) AS price_min, max(price) AS price_max
+		FROM fast_feed_purchases WHERE chain_id = $1 AND ts >= $2 AND ts < $3
+		GROUP BY 1 ORDER BY 1`, chainID, from, to, int64(step/time.Second))
+	for i := range out {
+		out[i].T = out[i].T.UTC()
+	}
+	return out, err
 }
 
 // TicketTotals sums every recorded sale, with the round's tickets and the revenue since a time.
