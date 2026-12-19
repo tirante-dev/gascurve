@@ -359,8 +359,10 @@ func (f *Follower) rewindToAncestor(ctx context.Context, from uint64) (uint64, e
 		if err != nil {
 			return err
 		}
-		if err := rewindCursor(ctx, s, f.chainID, db.StateBatchScanCursor, ancestor); err != nil {
-			return err
+		for _, cursor := range []string{db.StateBatchScanCursor, db.StateFastFeedCursor} {
+			if err := rewindCursor(ctx, s, f.chainID, cursor, ancestor); err != nil {
+				return err
+			}
 		}
 		cleared, err := f.rewindBackfill(ctx, s, ancestor, boundary, hasBoundary)
 		if err != nil {
@@ -579,7 +581,7 @@ func (f *Follower) seed(ctx context.Context, sample *nitro.Sample, h *hole, pend
 	// No known state preceded the seed, so the seeded block itself carries no prediction. Its own Step
 	// output prices the next block and reaches it as the carry, through the published result.
 	shiftPredictions(rows, prediction{})
-	if err := f.persist(ctx, sample, rows, h, pending, capacity); err != nil {
+	if err := f.persist(ctx, sample, rows, ticketRows(f.chainID, []nitro.Header{hdr}), h, pending, capacity); err != nil {
 		return f.fail(ctx, err)
 	}
 	f.publish(sample, st, &r, f.headRowError(rows, hdr.Number))
@@ -640,7 +642,7 @@ func (f *Follower) process(ctx context.Context, sample *nitro.Sample, headers []
 	}
 	shiftPredictions(rows, carry)
 	headResult := results[len(results)-1]
-	if err := f.persist(ctx, sample, rows, nil, pending, capacity); err != nil {
+	if err := f.persist(ctx, sample, rows, ticketRows(f.chainID, headers), nil, pending, capacity); err != nil {
 		return f.fail(ctx, err)
 	}
 	f.publish(sample, st, &headResult, f.headRowError(rows, sample.Header.Number))
@@ -797,7 +799,7 @@ func (f *Follower) sampleOnly(ctx context.Context, sample *nitro.Sample, capacit
 	if last == nil {
 		last = &pricer.Result{Number: sample.Header.Number}
 	}
-	if err := f.persist(ctx, sample, nil, nil, nil, capacity); err != nil {
+	if err := f.persist(ctx, sample, nil, nil, nil, nil, capacity); err != nil {
 		return f.fail(ctx, err)
 	}
 	f.publish(sample, st, last, f.headRowError(nil, sample.Header.Number))
@@ -856,11 +858,12 @@ func (f *Follower) observedSetLocked(sample *nitro.Sample, pending []*nitro.Owne
 // found in the catch-up interval with their sets and notifications, an observed set when the sampled
 // shape is not the latest known one, the blocks, their buckets (rebuilt from the rows in their windows,
 // so a retried fold changes nothing), the state sample, the head and the live start. Caches follow.
-func (f *Follower) persist(ctx context.Context, sample *nitro.Sample, rows []db.Block, h *hole, pending []*nitro.OwnerAction, capacity model.RPCCapacity) error {
+func (f *Follower) persist(ctx context.Context, sample *nitro.Sample, rows []db.Block, tickets []db.TicketPurchase, h *hole, pending []*nitro.OwnerAction, capacity model.RPCCapacity) error {
 	head := sample.Header.Number
 	headAt := time.Unix(int64(sample.Header.Timestamp), 0).UTC()
 	f.mu.Lock()
 	l1, accounts, ls := f.l1, f.accounts, f.liveStart
+	tips, feed := f.collectTips, f.fastFeed
 	// The staleness rule is applied at publication, not at the fetch: a quote older than eth_usd_max_age
 	// is dropped from this snapshot and the NOTIFY payload rather than shown as live.
 	ethUsd := ethUsdModel(f.ethUsdPrice, f.now(), f.cfg.EthUsdMaxAge)
@@ -899,6 +902,9 @@ func (f *Follower) persist(ctx context.Context, sample *nitro.Sample, rows []db.
 				}
 			}
 		}
+		if err := s.InsertTicketPurchases(ctx, tickets); err != nil {
+			return err
+		}
 		g10, c10, err := s.GasBetween(ctx, f.chainID, headAt.Add(-10*time.Second), headAt)
 		if err != nil {
 			return fmt.Errorf("gas per second: %w", err)
@@ -911,6 +917,9 @@ func (f *Follower) persist(ctx context.Context, sample *nitro.Sample, rows []db.
 			model.GasPerSecond{S10: g10 / 10, S60: g60 / 60},
 			model.NullableGasPerSecond{S10: dividedPtr(c10, 10), S60: dividedPtr(c60, 60)},
 			l1, accounts, ethUsd)
+		if err := f.attachActivity(ctx, s, &snap, headAt, tips, feed); err != nil {
+			return err
+		}
 		snapshot = &snap
 		row, err := sampleRow(f.chainID, sample, &snap, includeSlow)
 		if err != nil {
@@ -1131,6 +1140,7 @@ func blockRows(chainID uint64, headers []nitro.Header, results []pricer.Result, 
 			Anchored:         r.Anchored,
 			PricingVersion:   db.PricingFull,
 			ArbOSVersion:     arbOSVersionOf(h),
+			Activity:         db.Activity{Record: h.Activity},
 		}
 	}
 	return rows

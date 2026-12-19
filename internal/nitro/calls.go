@@ -73,11 +73,11 @@ func (c *Client) HeadersByNumbers(ctx context.Context, numbers []uint64) ([]Head
 	return headersByNumbers(ctx, numbers, c.chunk)
 }
 
-// PosterGasByNumbers fetches eth_getBlockReceipts for every target and returns the validated poster
-// gas by block number: one call per block, not the two a header read costs, since the stored row
+// ReceiptsByNumbers fetches eth_getBlockReceipts for every target and returns the validated facts
+// by block number: one call per block, not the two a header read costs, since the stored row
 // already carries the hash, transaction count and gas total the receipts are checked against.
-func (c *Client) PosterGasByNumbers(ctx context.Context, targets []ReceiptTarget) (map[uint64]uint64, error) {
-	return posterGasByNumbers(ctx, targets, c.chunk)
+func (c *Client) ReceiptsByNumbers(ctx context.Context, targets []ReceiptTarget) (map[uint64]ReceiptFacts, error) {
+	return receiptsByNumbers(ctx, targets, c.chunk)
 }
 
 func (c *Client) BlockWithTxs(ctx context.Context, number uint64) (*Block, error) {
@@ -206,22 +206,21 @@ func headersByNumbers(ctx context.Context, numbers []uint64, send batcher) ([]He
 		if receiptResult.Err != nil {
 			return nil, fmt.Errorf("block %d receipts: %w", n, receiptResult.Err)
 		}
-		posterGas, computeGasBefore, err := parseReceiptGas(receiptResult.Raw, block.Header)
+		facts, err := parseReceipts(receiptResult.Raw, receiptTarget(block.Header))
 		if err != nil {
 			return nil, err
 		}
-		block.PosterGas = &posterGas
-		block.computeGasBefore = computeGasBefore
+		block.join(facts)
 		out = append(out, block.Header)
 	}
 	return out, nil
 }
 
-// posterGasByNumbers reads one receipt set per target and validates each against the block the caller
+// receiptsByNumbers reads one receipt set per target and validates each against the block the caller
 // holds. Any target that does not check out fails the whole call: the repair narrows and retries.
-func posterGasByNumbers(ctx context.Context, targets []ReceiptTarget, send batcher) (map[uint64]uint64, error) {
+func receiptsByNumbers(ctx context.Context, targets []ReceiptTarget, send batcher) (map[uint64]ReceiptFacts, error) {
 	if len(targets) == 0 {
-		return map[uint64]uint64{}, nil
+		return map[uint64]ReceiptFacts{}, nil
 	}
 	reqs := make([]Request, len(targets))
 	for i, t := range targets {
@@ -234,16 +233,16 @@ func posterGasByNumbers(ctx context.Context, targets []ReceiptTarget, send batch
 	if len(results) != len(reqs) {
 		return nil, fmt.Errorf("receipts: got %d results for %d requests", len(results), len(reqs))
 	}
-	out := make(map[uint64]uint64, len(targets))
+	out := make(map[uint64]ReceiptFacts, len(targets))
 	for i, t := range targets {
 		if results[i].Err != nil {
 			return nil, fmt.Errorf("block %d receipts: %w", t.Number, results[i].Err)
 		}
-		gas, _, err := parseReceipts(results[i].Raw, t)
+		facts, err := parseReceipts(results[i].Raw, t)
 		if err != nil {
 			return nil, err
 		}
-		out[t.Number] = gas
+		out[t.Number] = facts
 	}
 	return out, nil
 }
@@ -404,12 +403,11 @@ func (c *Client) sampleAt(ctx context.Context, tag string) (*Sample, error) {
 	if results[1].Err != nil {
 		return nil, fmt.Errorf("block %s receipts: %w", tag, results[1].Err)
 	}
-	posterGas, computeGasBefore, err := parseReceiptGas(results[1].Raw, b.Header)
+	facts, err := parseReceipts(results[1].Raw, receiptTarget(b.Header))
 	if err != nil {
 		return nil, err
 	}
-	b.PosterGas = &posterGas
-	b.computeGasBefore = computeGasBefore
+	b.join(facts)
 	s.Header = b.Header
 
 	if results[2].Err == nil {

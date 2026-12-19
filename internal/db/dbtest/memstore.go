@@ -24,6 +24,9 @@ import (
 // serialize their chain transactions the way the advisory lock does.
 type MemStore struct {
 	mu sync.Mutex
+	// setSizes memoizes setSize by the constraints' JSON: setIDAtLocked runs for every block a
+	// rebuild touches, and parsing each set every time dominated the history tests under -race.
+	setSizes map[string]int
 	// chainMu serializes WithChainTx per chain; chainLocks guards the map.
 	chainLocks sync.Mutex
 	chainMu    map[uint64]*sync.Mutex
@@ -37,6 +40,7 @@ type MemStore struct {
 	SetRows       []db.ConstraintSet
 	ReportRows    map[string]db.BatchReport
 	StateRows     map[string]string
+	TicketRows    map[string]db.TicketPurchase
 	Notifications []db.Notification
 
 	// FailOn makes the named method return ErrInjected.
@@ -61,6 +65,7 @@ func New() *MemStore {
 		ActionRows:  map[string]db.OwnerAction{},
 		ReportRows:  map[string]db.BatchReport{},
 		StateRows:   map[string]string{},
+		TicketRows:  map[string]db.TicketPurchase{},
 		FailOn:      map[string]bool{},
 		Hooks:       map[string]func(){},
 		chainMu:     map[uint64]*sync.Mutex{},
@@ -425,16 +430,16 @@ func (m *MemStore) BlocksAfter(_ context.Context, chainID, after uint64, limit i
 	return out, nil
 }
 
-// BlocksMissingPosterGas returns blocks from a number up that carry no poster gas, ascending.
-func (m *MemStore) BlocksMissingPosterGas(_ context.Context, chainID, from uint64, limit int) ([]db.Block, error) {
+// BlocksMissingReceipts returns blocks from a number up that lack poster gas or activity, ascending.
+func (m *MemStore) BlocksMissingReceipts(_ context.Context, chainID, from uint64, limit int) ([]db.Block, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.fail("BlocksMissingPosterGas"); err != nil {
+	if err := m.fail("BlocksMissingReceipts"); err != nil {
 		return nil, err
 	}
 	var out []db.Block
 	for _, b := range m.sortedBlocks(chainID) {
-		if b.Number >= from && !b.PosterGas.Valid && len(out) < limit {
+		if b.Number >= from && (!b.PosterGas.Valid || b.Activity.Record == nil) && len(out) < limit {
 			out = append(out, b)
 		}
 	}
@@ -564,7 +569,7 @@ func (m *MemStore) setIDAtLocked(chainID, number uint64, backlogs int) sql.NullI
 	var out sql.NullInt64
 	var bestBlock uint64
 	for _, cs := range m.SetRows {
-		if cs.ChainID != chainID || cs.EffectiveBlock > number || setSize(cs) != backlogs {
+		if cs.ChainID != chainID || cs.EffectiveBlock > number || m.setSizeLocked(cs) != backlogs {
 			continue
 		}
 		if !out.Valid || cs.EffectiveBlock > bestBlock || (cs.EffectiveBlock == bestBlock && cs.ID > out.Int64) {
@@ -624,6 +629,19 @@ func (m *MemStore) RebuildBuckets(_ context.Context, chainID uint64, resolution 
 }
 
 // setSize is the number of constraints in a set document, -1 when it cannot be read.
+func (m *MemStore) setSizeLocked(cs db.ConstraintSet) int {
+	key := string(cs.Constraints)
+	if n, ok := m.setSizes[key]; ok {
+		return n
+	}
+	if m.setSizes == nil {
+		m.setSizes = map[string]int{}
+	}
+	n := setSize(cs)
+	m.setSizes[key] = n
+	return n
+}
+
 func setSize(cs db.ConstraintSet) int {
 	var entries []json.RawMessage
 	if err := cs.Constraints.Unmarshal(&entries); err != nil {
@@ -994,7 +1012,7 @@ func (m *MemStore) OwnerActionsSince(_ context.Context, chainID, block uint64) (
 	return out, nil
 }
 
-// RewindAfter deletes owner actions, constraint sets and batch reports above a block.
+// RewindAfter deletes owner actions, constraint sets, batch reports and ticket purchases above a block.
 func (m *MemStore) RewindAfter(_ context.Context, chainID, block uint64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1016,6 +1034,11 @@ func (m *MemStore) RewindAfter(_ context.Context, chainID, block uint64) error {
 	for k, r := range m.ReportRows {
 		if r.ChainID == chainID && r.BlockNumber > block {
 			delete(m.ReportRows, k)
+		}
+	}
+	for k, r := range m.TicketRows {
+		if r.ChainID == chainID && r.BlockNumber > block {
+			delete(m.TicketRows, k)
 		}
 	}
 	return nil

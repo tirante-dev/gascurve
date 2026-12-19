@@ -468,7 +468,7 @@ function Caption({ lead, detail }: { lead: string; detail: string }) {
 
 /** The plain words the hero labels its figures with, each with the precise term a hover away. */
 export const HERO_TERMS = {
-  baseFee: { label: "Base fee now", lines: ["the price of one unit of gas right now, in gwei", "a gwei is a billionth of an ETH; every transaction pays this much per unit of gas it uses, and there are no tips"] },
+  baseFee: { label: "Base fee now", lines: ["the price of one unit of gas right now, in gwei", "a gwei is a billionth of an ETH; every transaction pays this much per unit of gas it uses, plus whatever tip it bids on top"] },
   load10: { label: "Network load (10 s)", lines: ["compute gas per second, averaged over the last 10 s", "the gas the chain carried net of L1 poster gas, which is the rate the pricer meters"] },
   load60: { label: "Network load (60 s)", lines: ["compute gas per second, averaged over the last 60 s", "the same rate over a longer window, so a burst and a trend read apart"] },
   send: { label: "Send", lines: ["a 21,000 gas transfer at the base fee now", "the gas a plain ETH transfer uses, so the smallest transaction there is"] },

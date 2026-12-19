@@ -31,8 +31,12 @@ func (f *Follower) SlowTick(ctx context.Context) error {
 		{"eth usd", f.sampleEthUsd},
 		{"l1", f.sampleSlow},
 		{"arbos", f.checkArbOSVersion},
+		{"tips", f.sampleTips},
+		// The round is live data, so it goes ahead of the scans: a first run spends many minutes in them.
+		{"fast feed", f.sampleFastFeed},
 		{"owner actions", f.scanOwnerActions},
 		{"batch reports", f.scanBatchReports},
+		{"fast feed sales", f.scanFastFeed},
 		{"prune", f.prune},
 		{"stats", f.persistStats},
 	} {
@@ -910,7 +914,7 @@ func batchReportOf(chainID uint64, b nitro.Block, resolver *batchCostResolver) (
 // stalled longer than retention, or a clock that jumps, would otherwise put the cutoff past the head
 // and the forward-only frontier would refuse every bucket the resumed blocks fall in. It is pinned to
 // the boundary while the backfill's last segment is unfinished, and with pinRepair while the
-// poster-gas repair is, since rows a rebuild has not reached must outlive it. Zero when nothing is stored.
+// receipt repair is, since rows a rebuild has not reached must outlive it. Zero when nothing is stored.
 func (f *Follower) pruneCutoff(ctx context.Context, s db.Store, boundary time.Time, pinRepair bool) (time.Time, error) {
 	latest, err := s.LatestBlock(ctx, f.chainID)
 	if err != nil || latest == nil {
@@ -923,7 +927,7 @@ func (f *Follower) pruneCutoff(ctx context.Context, s db.Store, boundary time.Ti
 	}
 	pinned := !backfill.Done
 	if pinRepair {
-		repair, err := f.loadPosterGasCursorFrom(ctx, s)
+		repair, err := f.loadRepairCursorFrom(ctx, s)
 		if err != nil {
 			return time.Time{}, err
 		}
@@ -1051,6 +1055,14 @@ func (f *Follower) prune(ctx context.Context) error {
 				}
 				// In the same transaction as the delete it describes.
 				if err := f.recordPruneFrontier(ctx, s, before); err != nil {
+					return err
+				}
+				// Never above the block cutoff: a wider bucket still open to a rebuild merges its minutes.
+				minutes := now.Add(-f.cfg.SampleRetention)
+				if before.Before(minutes) {
+					minutes = before
+				}
+				if _, err := s.PruneMinuteActivity(ctx, f.chainID, minutes); err != nil {
 					return err
 				}
 			}

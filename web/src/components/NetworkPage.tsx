@@ -21,6 +21,7 @@ import { NetworkSwitcher } from "./NetworkSwitcher";
 import { OwnerActionTimeline } from "./OwnerActionTimeline";
 import { HowItWorksLink, PageHeader } from "./PageHeader";
 import { PricerEquation } from "./PricerEquation";
+import { PriorityFees } from "./PriorityFees";
 import { Prose, Section } from "./primitives";
 import { SeriesCharts } from "./SeriesCharts";
 import { ThemeToggle } from "./ThemeToggle";
@@ -118,6 +119,8 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
           </Section>
         </div>
 
+        <PriorityFees snapshot={snapshot} blocks={live.recentBlocks} explorerUrl={info?.explorerUrl} />
+
         <Section id="pricer" title="The pricer, live">
           <ParameterChangeNotice action={changed} />
           <ConstraintCards network={name} live={smooth} />
@@ -130,7 +133,7 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
           <Prose>
             <p>
               The fee is the floor multiplied by <code>P4(x)</code>, and x is the sum over the chain&apos;s constraints of each backlog divided by its target times its window. Long windows
-              ratchet on the average demand, short ones spike on bursts and drain within seconds, and there are no tips to jump the queue. The explainer walks through all of it with{" "}
+              ratchet on the average demand, short ones spike on bursts and drain within seconds. A tip moves a transaction ahead of others waiting at the same moment and is paid on top. The explainer walks through all of it with{" "}
               {info ? info.displayName : name}&apos;s own floor and constraint set.{" "}
               <HowItWorksLink network={name} className="text-accent underline-offset-2 hover:underline" />
             </p>

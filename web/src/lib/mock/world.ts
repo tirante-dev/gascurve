@@ -35,6 +35,7 @@ import type {
   SeriesPoint,
   SeriesRange,
 } from "@/types";
+import { mockActivity, mockBlockActivity, mockFastFeed } from "./activity";
 import type { DemandProfile, MockNetworkDef } from "./defs";
 
 export type WorldRecord = {
@@ -437,6 +438,7 @@ export class MockWorld {
       minBaseFee: this.minFee.toString(),
       anchored,
       arbosVersion: this.arbosAt(ts),
+      activity: mockBlockActivity(gas, hash01(this.def.chainId, number)),
     };
     this.blocks.push(block);
     this.lastFee = fee;
@@ -812,6 +814,8 @@ export class MockWorld {
       },
       replayErrorBips: replayError,
       ethUsd: this.ethUsd(now),
+      activity: mockActivity(this.blocks, block),
+      fastFeed: mockFastFeed(now),
     };
   }
 

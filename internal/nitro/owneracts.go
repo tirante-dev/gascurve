@@ -45,6 +45,7 @@ const (
 	kindUint256
 	kindAddress
 	kindInt64
+	kindBool
 )
 
 type ownerMethod struct {
@@ -62,6 +63,7 @@ var ownerMethods = map[string]ownerMethod{
 	"setL1PricePerUnit(uint256)":              {"setL1PricePerUnit", []string{"pricePerUnit"}, []argKind{kindUint256}},
 	"setL1PricingRewardRate(uint64)":          {"setL1PricingRewardRate", []string{"weiPerUnit"}, []argKind{kindUint64}},
 	"setL1PricingRewardRecipient(address)":    {"setL1PricingRewardRecipient", []string{"recipient"}, []argKind{kindAddress}},
+	SigSetCollectTips:                         {"setCollectTips", []string{"collectTips"}, []argKind{kindBool}},
 	"setNetworkFeeAccount(address)":           {"setNetworkFeeAccount", []string{"newNetworkFeeAccount"}, []argKind{kindAddress}},
 	"setInfraFeeAccount(address)":             {"setInfraFeeAccount", []string{"newInfraFeeAccount"}, []argKind{kindAddress}},
 	"addChainOwner(address)":                  {"addChainOwner", []string{"newOwner"}, []argKind{kindAddress}},
@@ -174,6 +176,8 @@ func DecodeOwnerCalldata(calldata []byte) (method string, args map[string]any, c
 			v, err = wordInt64(body, i)
 		case kindAddress:
 			v, err = wordAddress(body, i)
+		case kindBool:
+			v, err = wordBool(body, i)
 		case kindUint256:
 			var b *big.Int
 			b, err = wordBig(body, i)

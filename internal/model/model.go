@@ -177,6 +177,10 @@ type LiveSnapshot struct {
 	ReplayFidelity string  `json:"replayFidelity"`
 	// EthUsd is null when no spot was fetched or the last one is stale.
 	EthUsd *EthUsd `json:"ethUsd"`
+	// Activity is null before the first tick that aggregated receipts, FastFeed on a chain without one
+	// and until its round has been read.
+	Activity *Activity `json:"activity"`
+	FastFeed *FastFeed `json:"fastFeed"`
 }
 
 // BlockPoint is one replayed block. Backlogs are end-of-block values, ConstraintBips the
@@ -197,6 +201,8 @@ type BlockPoint struct {
 	// ArbOSVersion is the version that produced the block, from its header. Null for history stored
 	// before it was recorded, which is not the same as version zero.
 	ArbOSVersion *uint64 `json:"arbosVersion"`
+	// Activity is null when the block's receipts were not aggregated.
+	Activity *BlockActivity `json:"activity"`
 }
 
 // Replay fidelity of a bucket: what the ArbOS versions behind it say the replay is worth.

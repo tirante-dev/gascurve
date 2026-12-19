@@ -295,6 +295,8 @@ func (p *Postgres) SetNetworkError(ctx context.Context, chainID uint64, msg stri
 	return err
 }
 
+// blockColumns leaves out activity, which is larger than the rest together: the queries that use it
+// name it.
 const blockColumns = `chain_id, number, hash, parent_hash, ts, gas_used, poster_gas, base_fee, l1_block, tx_count, backlogs, constraint_bips, exponent_bips, predicted_base_fee, min_base_fee, anchored, pricing_version, arbos_version`
 
 // PostgreSQL accepts at most 65,535 bind parameters; a little room below that also keeps statements
@@ -364,7 +366,7 @@ func bucketSpan(batch []Bucket) (first, last time.Time) {
 }
 
 func (p *Postgres) UpsertBlocks(ctx context.Context, blocks []Block) error {
-	const columns = 18
+	const columns = 19
 	for _, layer := range uniqueLayers(blocks, func(b Block) struct{ chainID, number uint64 } {
 		return struct{ chainID, number uint64 }{b.ChainID, b.Number}
 	}) {
@@ -373,10 +375,10 @@ func (p *Postgres) UpsertBlocks(ctx context.Context, blocks []Block) error {
 			args := make([]any, 0, len(batch)*columns)
 			for _, b := range batch {
 				args = append(args, b.ChainID, b.Number, b.Hash, b.ParentHash, b.TS, b.GasUsed, b.PosterGas, b.BaseFee, b.L1Block, b.TxCount, b.Backlogs, b.ConstraintBips,
-					b.ExponentBips, b.PredictedBaseFee, b.MinBaseFee, b.Anchored, b.PricingVersion, b.ArbOSVersion)
+					b.ExponentBips, b.PredictedBaseFee, b.MinBaseFee, b.Anchored, b.PricingVersion, b.ArbOSVersion, b.Activity)
 			}
 			if _, err := p.exec(ctx, `
-			INSERT INTO blocks (`+blockColumns+`)
+			INSERT INTO blocks (`+blockColumns+`, activity)
 			VALUES `+valueTuples(len(batch), columns)+`
 			ON CONFLICT (chain_id, number) DO UPDATE SET
 				hash = EXCLUDED.hash, parent_hash = EXCLUDED.parent_hash,
@@ -385,7 +387,7 @@ func (p *Postgres) UpsertBlocks(ctx context.Context, blocks []Block) error {
 				constraint_bips = EXCLUDED.constraint_bips, exponent_bips = EXCLUDED.exponent_bips,
 				predicted_base_fee = EXCLUDED.predicted_base_fee, min_base_fee = EXCLUDED.min_base_fee,
 				anchored = EXCLUDED.anchored, pricing_version = EXCLUDED.pricing_version,
-				arbos_version = COALESCE(EXCLUDED.arbos_version, blocks.arbos_version)`, args...); err != nil {
+				arbos_version = COALESCE(EXCLUDED.arbos_version, blocks.arbos_version), activity = EXCLUDED.activity`, args...); err != nil {
 				lo, hi := blockSpan(batch)
 				return fmt.Errorf("upsert %d blocks %d..%d: %w", len(batch), lo, hi, err)
 			}
@@ -402,11 +404,11 @@ func (p *Postgres) DeleteBlocksAfter(ctx context.Context, chainID, after uint64)
 	return selectAll[Block](ctx, p, `DELETE FROM blocks WHERE chain_id = $1 AND number > $2 RETURNING `+blockColumns+``, chainID, after)
 }
 
-// BlocksMissingPosterGas returns blocks stored without poster gas, ascending from a number, riding
+// BlocksMissingReceipts returns blocks stored without poster gas or activity, ascending from a number, riding
 // the (chain_id, number) key so a caller advancing its cursor keeps each pass short.
-func (p *Postgres) BlocksMissingPosterGas(ctx context.Context, chainID, from uint64, limit int) ([]Block, error) {
+func (p *Postgres) BlocksMissingReceipts(ctx context.Context, chainID, from uint64, limit int) ([]Block, error) {
 	return selectAll[Block](ctx, p, `SELECT `+blockColumns+` FROM blocks
-		WHERE chain_id = $1 AND number >= $2 AND poster_gas IS NULL
+		WHERE chain_id = $1 AND number >= $2 AND (poster_gas IS NULL OR activity IS NULL)
 		ORDER BY number ASC LIMIT $3`, chainID, from, limit)
 }
 
@@ -452,11 +454,11 @@ func (p *Postgres) OldestBlock(ctx context.Context, chainID uint64) (*Block, err
 }
 
 func (p *Postgres) RecentBlocks(ctx context.Context, chainID uint64, limit int) ([]Block, error) {
-	return selectAll[Block](ctx, p, `SELECT `+blockColumns+` FROM blocks WHERE chain_id = $1 ORDER BY number DESC LIMIT $2`, chainID, limit)
+	return selectAll[Block](ctx, p, `SELECT `+blockColumns+`, activity FROM blocks WHERE chain_id = $1 ORDER BY number DESC LIMIT $2`, chainID, limit)
 }
 
 func (p *Postgres) BlocksAfter(ctx context.Context, chainID, after uint64, limit int) ([]Block, error) {
-	return selectAll[Block](ctx, p, `SELECT `+blockColumns+` FROM blocks WHERE chain_id = $1 AND number > $2 ORDER BY number ASC LIMIT $3`, chainID, after, limit)
+	return selectAll[Block](ctx, p, `SELECT `+blockColumns+`, activity FROM blocks WHERE chain_id = $1 AND number > $2 ORDER BY number ASC LIMIT $3`, chainID, after, limit)
 }
 
 func (p *Postgres) BlocksBetween(ctx context.Context, chainID uint64, from, to time.Time) ([]Block, error) {
@@ -517,20 +519,24 @@ func (p *Postgres) FoldBuckets(ctx context.Context, buckets []Bucket) error {
 		resolution  string
 		bucketStart time.Time
 	}
-	const columns = 25
+	const columns = 26
 	for _, layer := range uniqueLayers(buckets, func(b Bucket) bucketKey {
 		return bucketKey{b.ChainID, b.Resolution, b.BucketStart.UTC()}
 	}) {
 		for from := 0; from < len(layer); from += postgresBatchParameters / columns {
 			batch := layer[from:min(from+postgresBatchParameters/columns, len(layer))]
+			activities, err := p.foldActivity(ctx, batch)
+			if err != nil {
+				return fmt.Errorf("fold activity: %w", err)
+			}
 			args := make([]any, 0, len(batch)*columns)
-			for _, b := range batch {
+			for i, b := range batch {
 				args = append(args, b.ChainID, b.Resolution, b.BucketStart, b.Blocks, b.GasUsed, b.PosterGas, b.FeesWei, b.PosterFeesWei, b.BaseFeeMin, b.BaseFeeAvg, b.BaseFeeMax, b.BaseFeeSum,
 					b.ExponentEndBips, b.BacklogsEnd, b.BacklogsMax, b.ConstraintBipsEnd, b.MinBaseFee, b.FloorFeesWei, b.SurplusFeesWei,
-					b.ConstraintSetID, b.ReplayErrorBips, b.LastBlock, b.PricingVersion, b.ArbOSVersionMin, b.ArbOSVersionMax)
+					b.ConstraintSetID, b.ReplayErrorBips, b.LastBlock, b.PricingVersion, b.ArbOSVersionMin, b.ArbOSVersionMax, activities[i])
 			}
 			if _, err := p.exec(ctx, `
-			INSERT INTO buckets (`+bucketColumns+`)
+			INSERT INTO buckets (`+bucketColumns+`, activity)
 			VALUES `+valueTuples(len(batch), columns)+`
 			ON CONFLICT (chain_id, resolution, bucket_start) DO UPDATE SET
 				pricing_version = LEAST(buckets.pricing_version, EXCLUDED.pricing_version),
@@ -566,7 +572,7 @@ func (p *Postgres) FoldBuckets(ctx context.Context, buckets []Bucket) error {
 				arbos_version_max = CASE WHEN buckets.blocks = 0 THEN EXCLUDED.arbos_version_max
 					WHEN buckets.arbos_version_max IS NULL OR EXCLUDED.arbos_version_max IS NULL THEN NULL
 					ELSE GREATEST(buckets.arbos_version_max, EXCLUDED.arbos_version_max) END,
-				last_block = GREATEST(buckets.last_block, EXCLUDED.last_block)`, args...); err != nil {
+				last_block = GREATEST(buckets.last_block, EXCLUDED.last_block), activity = EXCLUDED.activity`, args...); err != nil {
 				first, last := bucketSpan(batch)
 				return fmt.Errorf("fold %d buckets %s..%s: %w", len(batch), first.UTC().Format(time.RFC3339), last.UTC().Format(time.RFC3339), err)
 			}
@@ -707,7 +713,7 @@ func (p *Postgres) RebuildBuckets(ctx context.Context, chainID uint64, resolutio
 		chainID, resolution, int64(width/time.Second), pq.Array(starts), strconv.FormatInt(math.MaxInt64, 10)); err != nil {
 		return fmt.Errorf("rebuild %d buckets at %s: %w", len(starts), resolution, err)
 	}
-	return nil
+	return p.rebuildActivity(ctx, chainID, resolution, starts)
 }
 
 func (p *Postgres) DeleteBucketsBefore(ctx context.Context, chainID uint64, before time.Time) (int64, error) {
@@ -973,6 +979,7 @@ func (p *Postgres) RewindAfter(ctx context.Context, chainID, block uint64) error
 		`DELETE FROM owner_actions WHERE chain_id = $1 AND block_number > $2`,
 		`DELETE FROM constraint_sets WHERE chain_id = $1 AND effective_block > $2`,
 		`DELETE FROM batch_reports WHERE chain_id = $1 AND block_number > $2`,
+		`DELETE FROM fast_feed_purchases WHERE chain_id = $1 AND block_number > $2`,
 	} {
 		if _, err := p.exec(ctx, q, chainID, block); err != nil {
 			return fmt.Errorf("rewind after %d: %w", block, err)

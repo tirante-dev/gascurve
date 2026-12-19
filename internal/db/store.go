@@ -54,6 +54,7 @@ type Block struct {
 	PricingVersion   int16         `db:"pricing_version"`
 	// ArbOSVersion comes from the header mix digest; invalid means unrecorded. Zero is a real version.
 	ArbOSVersion sql.NullInt64 `db:"arbos_version"`
+	Activity     Activity      `db:"activity"`
 }
 
 // Known reports whether the block carries the full pricing breakdown, so its floor and fee split are
@@ -115,6 +116,8 @@ type Bucket struct {
 	// The ArbOS versions folded in, invalid together as soon as one block recorded none.
 	ArbOSVersionMin sql.NullInt64 `db:"arbos_version_min"`
 	ArbOSVersionMax sql.NullInt64 `db:"arbos_version_max"`
+	// Activity is not read by Buckets: see ActivityBuckets.
+	Activity Activity `db:"activity"`
 }
 
 // SpansArbOSUpgrade reports whether the replay behind the bucket crossed a pricing model change.
@@ -269,10 +272,20 @@ type Store interface {
 	// DeleteBlocksAfter removes blocks with number > after (a reorg rewind)
 	// and returns the removed rows, ascending.
 	DeleteBlocksAfter(ctx context.Context, chainID, after uint64) ([]Block, error)
-	// BlocksMissingPosterGas returns up to limit blocks with number >= from and no poster gas, ascending.
-	BlocksMissingPosterGas(ctx context.Context, chainID, from uint64, limit int) ([]Block, error)
+	// BlocksMissingReceipts returns blocks from `from` on that lack poster gas or activity, ascending.
+	BlocksMissingReceipts(ctx context.Context, chainID, from uint64, limit int) ([]Block, error)
 	// SetPosterGas records poster gas on stored blocks by number, skipping a row it cannot update in place.
 	SetPosterGas(ctx context.Context, chainID uint64, gas map[uint64]uint64) error
+	// SetActivity fills the stored rows matching number and hash that have no activity yet.
+	SetActivity(ctx context.Context, chainID uint64, blocks []Block) error
+	BlockActivity(ctx context.Context, chainID uint64, after, through time.Time) ([]Activity, error)
+	ActivityBuckets(ctx context.Context, chainID uint64, resolution string, from, to time.Time) ([]ActivityBucket, error)
+	// PruneMinuteActivity clears the activity of 1m buckets starting before t, keeping the buckets.
+	PruneMinuteActivity(ctx context.Context, chainID uint64, before time.Time) (int64, error)
+
+	InsertTicketPurchases(ctx context.Context, rows []TicketPurchase) error
+	// TicketTotals sums the recorded sales, with the tickets of one round and the revenue after since.
+	TicketTotals(ctx context.Context, chainID, round uint64, since time.Time) (TicketTotals, error)
 
 	// FoldBuckets adds partial buckets into the stored rows.
 	FoldBuckets(ctx context.Context, buckets []Bucket) error
@@ -321,8 +334,7 @@ type Store interface {
 	// OwnerActionsSince lists actions with block_number >= block, ascending
 	// by block and log index.
 	OwnerActionsSince(ctx context.Context, chainID, block uint64) ([]OwnerAction, error)
-	// RewindAfter deletes owner actions, constraint sets and batch reports
-	// above block (a reorg rewind).
+	// RewindAfter deletes the owner actions, constraint sets, batch reports and ticket purchases above block.
 	RewindAfter(ctx context.Context, chainID, block uint64) error
 
 	// InsertConstraintSet upserts on (chain, block, source) and returns the id.
