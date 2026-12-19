@@ -27,7 +27,6 @@ import { Prose, Section } from "./primitives";
 import { SeriesCharts } from "./SeriesCharts";
 import { ThemeToggle } from "./ThemeToggle";
 import { TimeZoomControls, TimeZoomProvider, type TimeDomain } from "./TimeZoom";
-import { WhyNow } from "./WhyNow";
 
 /** How often the REST owner-action list is revalidated; the socket carries new ones in between. */
 export const OWNER_ACTION_REFETCH_MS = 300_000;
@@ -74,21 +73,6 @@ export function ModelSummary({ model, snapshot, network, displayName }: { model:
   );
 }
 
-const SECTION_LINKS = [
-  ["why-now", "Why now"],
-  ["live", "Live"],
-  // PriorityFees renders nothing until the tick carries activity, so its link is dropped with it.
-  ["tips", "Tips"],
-  ["tips-history", "Tip history"],
-  ["pricer", "Pricer"],
-  ["explainer", "Explainer"],
-  ["history", "History"],
-  ["fees", "Fee flows"],
-  ["l1", "L1"],
-  ["owner", "Owner actions"],
-  ["data-method", "Data & method"],
-] as const;
-
 function TimeBasis({ children }: { children: string }) {
   return <span className="text-xs text-ink-3">Times: {children}</span>;
 }
@@ -120,9 +104,6 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
   // the same feed from the same hook.
   const { live, smooth, snapshot } = useNetworkLive(name);
   const series = useSeries(name, range);
-  // Why now always reads 24 h, whatever the history shows, so switching the history range never blanks it.
-  // The request is shared with a 24 h history; the state is not, so both are refreshed on owner actions.
-  const diagnosisSeries = useSeries(name, "24h");
   const networks = useApi("networks", useCallback((signal: AbortSignal) => listNetworks({ signal }), []), { refetchMs: 300_000 });
   const apiStatus = useApi("status", useCallback((signal: AbortSignal) => getStatus({ signal }), []), { refetchMs: 60_000 });
   // Owner actions are pushed over the socket as they happen; the REST list is
@@ -138,7 +119,6 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
     refreshOwnerActions();
   }, [live.reorgs, refreshOwnerActions]);
   useRefreshOnOwnerAction(live.ownerActions, series.refresh);
-  useRefreshOnOwnerAction(live.ownerActions, diagnosisSeries.refresh);
   const actions = useMemo(() => mergeActions(ownerActions.data, live.ownerActions), [ownerActions.data, live.ownerActions]);
   // Only the socket's actions: the REST list carries every historical change, and the newest of those
   // is not news about this session.
@@ -184,17 +164,6 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
           <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">{displayName} gas pricing</h1>
           <p className="mt-1 text-sm text-ink-2">Current Nitro base-fee pressure and indexed history.</p>
         </div>
-        <nav aria-label="Dashboard sections" className="-mx-4 mb-4 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6">
-          <ul className="flex w-max gap-2">
-            {SECTION_LINKS.filter(([id]) => (id !== "tips" && id !== "tips-history") || snapshot?.activity).map(([id, label]) => (
-              <li key={id}>
-                <a href={`#${id}`} className="vw-control flex min-h-11 items-center px-3 py-2 text-xs font-medium text-ink-2 hover:text-ink">
-                  {label}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
 
         {disabled ? (
           <div className="vw-card mb-6 p-4 text-sm text-ink-2">
@@ -206,16 +175,6 @@ export function NetworkPage({ network: routeNetwork }: { network: string }) {
           </div>
         ) : null}
         {live.error ? <div className="mb-4 text-xs text-critical">Live data: {live.error}</div> : null}
-
-        <WhyNow
-          snapshot={snapshot}
-          series={diagnosisSeries.data}
-          seriesLoading={diagnosisSeries.loading}
-          seriesError={diagnosisSeries.error}
-          liveStatus={live.status}
-          networkStatus={networkStatus}
-          listener={apiStatus.data?.listener}
-        />
 
         <div className="relative isolate">
           <div className="vw-horizon" aria-hidden="true" />

@@ -148,26 +148,23 @@ Page use: a "poster fees vs. ArbOS-attributed batch-posting cost" panel, batch c
 
 ## 4. Page layout (single scrolling page)
 
-1. **Why now?**: the answer-first diagnosis and end-to-end data-health state described below, before the large gauge on narrow screens.
-2. **Hero / live strip** (updates every ~1 s)
+1. **Hero / live strip** (updates every ~1 s)
    - Base fee now (gwei) and multiplier over floor; sparkline of last 120 blocks.
    - Block number, seconds since last block, gas in last block, rolling gas/s (10 s and 60 s).
    - Base-fee execution illustrations for 21 k child-chain gas and 150 k child-chain gas in ETH and USD. These are fixed-gas illustrations, not guaranteed Nitro transaction totals. They exclude the parent-chain posting cost and say so beside the figures.
    - "Where the fee goes" mini stacked bar (floor vs. congestion).
-3. **The pricer, live**: on a constraint-model network, one card per constraint shows target, window, backlog (gas and "seconds of target"), and `x_i`, with client-side drain interpolation corrected on each poll. The cards sum to `x`, then `P4(x)`, then the base fee. On a legacy network, the live card and equation use the single legacy backlog, speed limit, inertia, and tolerance instead. An unknown model stays explicitly unavailable.
-4. **Explainer**: model-specific mechanics. Constraint-model networks get the constraint formula, Taylor-vs-exp plot, and burst-vs-sustained animation. Legacy networks get the speed limit, inertia, tolerance, and single-backlog formula. Both paths keep the note on what a tip buys.
-5. **History**: tab bar `1h · 24h · 30d · All indexed` above a linked chart group:
+2. **The pricer, live**: on a constraint-model network, one card per constraint shows target, window, backlog (gas and "seconds of target"), and `x_i`, with client-side drain interpolation corrected on each poll. The cards sum to `x`, then `P4(x)`, then the base fee. On a legacy network, the live card and equation use the single legacy backlog, speed limit, inertia, and tolerance instead. An unknown model stays explicitly unavailable.
+3. **Explainer**: model-specific mechanics. Constraint-model networks get the constraint formula, Taylor-vs-exp plot, and burst-vs-sustained animation. Legacy networks get the speed limit, inertia, tolerance, and single-backlog formula. Both paths keep the note on what a tip buys.
+4. **History**: tab bar `1h · 24h · 30d · All indexed` above a linked chart group:
    - base fee (log scale), with floor line;
    - stacked per-constraint contribution to `x`;
    - gas/s vs. each constraint's target;
    - backlog per constraint;
    - owner actions as vertical markers with tooltips (constraint changes, min-fee change).
    A range brush shares x-axis across the group. Hover shows the exact numbers.
-6. **Fee flows**: balances of infra/network accounts over time (from collector samples), plus estimated fees/day computed from `Σ gasUsed × baseFee` per block.
-7. **L1 pricer** (collapsed by default).
-8. **Data & method** footer: what is live, observed, replayed, complete, partial, and not indexed; last collector sample; observed and indexed heads; missing ranges; endpoint, listener, and RPC capacity health.
-
-The first useful screen includes an answer-first "Why now?" summary. It states the current base fee and floor multiple, a recent change only when supported by a complete matching bucket with full coverage, the dominant constraint and its share of total pressure, demand against the relevant target, and whether pressure is building, draining, steady, or clear. A long-window constraint uses a matching historical compute-gas rate when that history is sufficiently complete; a 60-second burst rate is not compared with a day-scale target. The bucket still filling, and the age of a cached response, are disclosed as lag rather than treated as missing history. With every constraint at rest, current demand is compared with the lowest target. Legacy networks compare current demand with the speed limit and identify the single legacy backlog, but call its current fee pressure clear when sampled x is zero. The demand comparison names the difference from target when rounded headline rates would otherwise look equal. Missing, partial, unsafe, or stale inputs produce explicit unavailable or degraded states. Any drain or continued-load calculation is a deterministic scenario that names its load assumption and says it is not a forecast.
+5. **Fee flows**: balances of infra/network accounts over time (from collector samples), plus estimated fees/day computed from `Σ gasUsed × baseFee` per block.
+6. **L1 pricer** (collapsed by default).
+7. **Data & method** footer: what is live, observed, replayed, complete, partial, and not indexed; last collector sample; observed and indexed heads; missing ranges; endpoint, listener, and RPC capacity health.
 
 WebSocket connection state describes transport only. End-to-end data health is separate and uses sample age, observed-versus-indexed head lag, series coverage and completeness, degraded reasons, holes, RPC capacity, endpoint state, and the API notification listener where available. A connected socket does not imply healthy or current data.
 
