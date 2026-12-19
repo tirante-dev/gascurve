@@ -1,7 +1,10 @@
 name: Cancel Closed PR Runs
 
+# pull_request, not pull_request_target: GitHub now refuses to start
+# pull_request_target on public repositories without an Actions policy. A fork
+# PR gets a read-only token here, so its runs are left alone (cancel warns).
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 permissions:
@@ -10,6 +13,7 @@ permissions:
 jobs:
   cancel:
     runs-on: homelab-2cpu-3ram
+    timeout-minutes: 5
     steps:
       - name: Install gh
         env:
