@@ -39,18 +39,23 @@ export function absoluteUrl(path: string, base: string = SITE_URL): string {
 export const PRIMARY_NETWORK = "robinhood";
 export const PRIMARY_NETWORK_NAME = "Robinhood Chain";
 
-export type SiteNetwork = { name: string; displayName: string; primary: boolean };
+export type SiteNetwork = { name: string; displayName: string; chainId: number; primary: boolean };
 
 /** The networks the published site serves, mirroring config.yaml. The api is the authority at runtime, but
  * the sitemap and server rendered titles are built where it cannot be fetched, so add a network here too,
  * and drop one here when config.yaml turns it off: the api hides a disabled network from every route,
  * which the index page and the sitemap, rendered without it, cannot know. */
 export const SITE_NETWORKS: readonly SiteNetwork[] = [
-  { name: PRIMARY_NETWORK, displayName: PRIMARY_NETWORK_NAME, primary: true },
-  { name: "robinhood-testnet", displayName: "Robinhood Chain Testnet", primary: false },
-  { name: "arbitrum-one", displayName: "Arbitrum One", primary: false },
-  { name: "arbitrum-sepolia", displayName: "Arbitrum Sepolia", primary: false },
+  { name: PRIMARY_NETWORK, displayName: PRIMARY_NETWORK_NAME, chainId: 4663, primary: true },
+  { name: "robinhood-testnet", displayName: "Robinhood Chain Testnet", chainId: 46630, primary: false },
+  { name: "arbitrum-one", displayName: "Arbitrum One", chainId: 42161, primary: false },
+  { name: "arbitrum-sepolia", displayName: "Arbitrum Sepolia", chainId: 421614, primary: false },
 ];
+
+/** A route's network as the site knows it, by name or chain id, for what renders before the api answers. */
+export function siteNetwork(param: string): SiteNetwork | undefined {
+  return SITE_NETWORKS.find((n) => n.name === param || String(n.chainId) === param);
+}
 
 /** What to call a network in server rendered copy: config.yaml's name, or the route parameter title cased. */
 export function networkDisplayName(param: string): string {

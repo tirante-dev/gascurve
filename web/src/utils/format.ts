@@ -244,7 +244,7 @@ function fixedByBand(value: number, decimals: (abs: number) => number): string {
 }
 
 /** Reserved widths in ch for the fixed formatters: the widest band their live values move in. */
-export const FIXED_WIDTH_CH = { gwei: 6, multiplier: 5, gasPerSecond: 4, eth: 10, gas: 5, x: 6, usd: 6 } as const;
+export const FIXED_WIDTH_CH = { gwei: 6, multiplier: 5, gasPerSecond: 4, eth: 10, gas: 5, x: 6, usd: 6, drain: 8 } as const;
 
 /** Decimals of a gwei figure by band: below 1 four, 1 to 10 three, 10 to 100 two, otherwise one. */
 function gweiDecimals(gwei: number): number {
@@ -392,9 +392,9 @@ export function formatDrainTime(seconds: number): string {
  * How long a backlog takes to drain at its target with no new compute gas.
  * Without a positive target there is no rate to drain at and nothing to say.
  */
-export function formatDrainEquivalence(backlog: number, target: number): string {
-  if (!Number.isFinite(backlog) || !Number.isFinite(target) || target <= 0) return "n/a";
-  return `Deterministic scenario: ${formatDrainTime(secondsOfTarget(backlog, target))} to drain at ${formatGasPerSecond(target)} with zero new load. Not a forecast.`;
+export function drainScenario(backlog: number, target: number): { time: string; rate: string } | null {
+  if (!Number.isFinite(backlog) || !Number.isFinite(target) || target <= 0) return null;
+  return { time: formatDrainTime(secondsOfTarget(backlog, target)), rate: formatGasPerSecond(target) };
 }
 
 /** Multiplier over the floor from basis points: 19.99x. */

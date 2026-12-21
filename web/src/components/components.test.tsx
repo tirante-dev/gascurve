@@ -634,8 +634,8 @@ describe("ConstraintCards", () => {
     const backlog = screen.getByText("11.2").closest("dd");
     expect(backlog).toHaveTextContent("11.2 Tgas");
     expect(backlog?.parentElement).toHaveAttribute("title", BACKLOG_TITLE);
-    expect(screen.getByText("Deterministic scenario: 77.7 h to drain at 40 Mgas/s with zero new load. Not a forecast.")).toBeInTheDocument();
-    expect(screen.getByText("Deterministic scenario: 0.05 s to drain at 60 Mgas/s with zero new load. Not a forecast.")).toBeInTheDocument();
+    expect(screen.getByText("77.7 h").closest("dd")).toHaveTextContent("Deterministic scenario: 77.7 h to drain at 40 Mgas/s with zero new load. Not a forecast.");
+    expect(screen.getByText("0.05 s").closest("dd")).toHaveTextContent("Deterministic scenario: 0.05 s to drain at 60 Mgas/s with zero new load. Not a forecast.");
     // The 15 s window is short: averaged, with its note, but no sparkline until blocks arrive.
     expect(screen.getByText("Backlog (avg 2 s)")).toBeInTheDocument();
     expect(screen.getAllByText("Backlog")).toHaveLength(1);
@@ -667,8 +667,8 @@ describe("ConstraintCards", () => {
     expect(screen.getByText("22.0")).toBeInTheDocument();
     expect(screen.getByText("11.1")).toBeInTheDocument();
     expect(screen.getByText("0.0244")).toBeInTheDocument();
-    expect(screen.getByText("0.0244").closest("div")).toHaveTextContent("backlog / (target × window), 244 bips");
-    expect(screen.getByText("3.2119").closest("div")).toHaveTextContent("backlog / (target × window), 32,119 bips");
+    expect(screen.getByText("0.0244").closest("div")).toHaveTextContent("backlog / (target × window)244 bips");
+    expect(screen.getByText("3.2119").closest("div")).toHaveTextContent("backlog / (target × window)32,119 bips");
     // The unit says what it means rather than leaving the reader to guess: the
     // note gives the figure in ordinary decimal, and the same facts are in the
     // description for a reader who never gets a hover.
@@ -826,8 +826,12 @@ describe("DataFooter", () => {
     const { container } = render(<DataFooter snapshot={null} series={null} networkInfo={null} status="open" apiStatus={null} now={0} />);
     const details = container.querySelector("details")!;
     expect(details.open).toBe(false);
-    expect(within(container.querySelector("summary")!).getByText("Data unknown")).toBeInTheDocument();
-    expect(within(container.querySelector("summary")!).getByText("last sample unknown")).toBeInTheDocument();
+    const summary = container.querySelector("summary")!;
+    expect(summary).toHaveTextContent("Data unknown");
+    expect(summary).toHaveTextContent("last sample unknown");
+    expect(summary).toHaveTextContent("block unknown");
+    // Each figure holds the width of its longest value, so the line does not jiggle as the age ticks.
+    expect(within(summary).getByText("unknown", { selector: "[data-reserve='59 min ago'] span" })).toBeInTheDocument();
     await userEvent.click(screen.getByText("Data and method details"));
     expect(details.open).toBe(true);
     expect(screen.getByText("What is live")).toBeInTheDocument();
@@ -893,6 +897,16 @@ describe("HistoryTabs", () => {
     expect(group.contains(status)).toBe(false);
     expect(container.firstElementChild).toHaveClass("min-w-0");
   });
+
+  it("keeps the status in place, empty, when nothing is loading, so the bar never changes height", () => {
+    const { rerender } = render(<HistoryTabs range="24h" onChange={vi.fn()} loading />);
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("updating");
+    rerender(<HistoryTabs range="24h" onChange={vi.fn()} loading={false} />);
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent(/^$/);
+    expect(status.firstElementChild).toHaveAttribute("data-reserve", "updating");
+  });
 });
 
 describe("NetworkSwitcher", () => {
@@ -918,6 +932,10 @@ describe("NetworkSwitcher", () => {
   it("keeps an unknown current network selectable while the list loads", () => {
     render(<NetworkSwitcher networks={null} current="mystery" onChange={vi.fn()} loading />);
     expect(screen.getByRole("option", { name: "mystery" })).toBeInTheDocument();
+  });
+  it("names a published network before the list arrives, so the control does not change width when it does", () => {
+    render(<NetworkSwitcher networks={null} current="robinhood" onChange={vi.fn()} loading />);
+    expect(screen.getByRole("option", { name: "Robinhood Chain (4663)" })).toBeInTheDocument();
   });
 });
 

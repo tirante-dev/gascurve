@@ -21,7 +21,7 @@ import {
   FIXED_WIDTH_CH,
   formatInteger,
   formatPercent,
-  formatDrainEquivalence,
+  drainScenario,
   formatDrainTime,
   formatSignificant,
   formatTick,
@@ -153,14 +153,14 @@ describe("formatDuration and seconds of target", () => {
   });
   it("says what a backlog means as time at the target rate", () => {
     // The long window: 11.2 Tgas is more than three days of running at 40 Mgas/s.
-    expect(formatDrainEquivalence(11_200_000_000_000, 40_000_000)).toBe("Deterministic scenario: 77.8 h to drain at 40 Mgas/s with zero new load. Not a forecast.");
+    expect(drainScenario(11_200_000_000_000, 40_000_000)).toEqual({ time: "77.8 h", rate: "40 Mgas/s" });
     // The short one: a fraction of a second, which is why it drains between blocks.
-    expect(formatDrainEquivalence(21_000_000, 60_000_000)).toBe("Deterministic scenario: 0.35 s to drain at 60 Mgas/s with zero new load. Not a forecast.");
-    expect(formatDrainEquivalence(0, 60_000_000)).toBe("Deterministic scenario: 0.00 s to drain at 60 Mgas/s with zero new load. Not a forecast.");
+    expect(drainScenario(21_000_000, 60_000_000)).toEqual({ time: "0.35 s", rate: "60 Mgas/s" });
+    expect(drainScenario(0, 60_000_000)).toEqual({ time: "0.00 s", rate: "60 Mgas/s" });
     // Without a rate there is nothing to drain at and nothing to say.
-    expect(formatDrainEquivalence(21_000_000, 0)).toBe("n/a");
-    expect(formatDrainEquivalence(Number.NaN, 60_000_000)).toBe("n/a");
-    expect(formatDrainEquivalence(21_000_000, Number.POSITIVE_INFINITY)).toBe("n/a");
+    expect(drainScenario(21_000_000, 0)).toBeNull();
+    expect(drainScenario(Number.NaN, 60_000_000)).toBeNull();
+    expect(drainScenario(21_000_000, Number.POSITIVE_INFINITY)).toBeNull();
   });
 });
 

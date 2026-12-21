@@ -5,7 +5,7 @@ import { unvouchedKind } from "@/lib/fidelity";
 import type { HealthStatus, LiveSnapshot, LiveStatus, Network, NetworkStatus, Series, StatusResponse } from "@/types";
 import { formatAgo, formatDateTime, formatInteger } from "@/utils/format";
 import { matchingNetworkStatus } from "@/utils/network";
-import { Bips } from "./primitives";
+import { Bips, Reserve } from "./primitives";
 
 const TRANSPORT_COPY: Record<LiveStatus, string> = {
   connecting: "WebSocket connecting",
@@ -94,11 +94,16 @@ export function DataFooter({ snapshot, series, networkInfo, route, status, apiSt
         <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 [&::-webkit-details-marker]:hidden">
           <span className="inline-flex items-center gap-1.5 text-ink">
             <span className={`inline-block h-2 w-2 rounded-full ${HEALTH_DOT[health]}`} aria-hidden="true" />
-            Data {health}
+            Data <Reserve widest="degraded">{health}</Reserve>
           </span>
-          {/* A sample stamped a moment ahead of this browser's clock is skew, not a missing sample. */}
-          <span className="num">last sample {snapshot ? formatAgo(Math.max(0, sampledAgo ?? 0)) : "unknown"}</span>
-          <span className="num">block {snapshot ? formatInteger(snapshot.block.number) : "unknown"}</span>
+          {/* A sample stamped a moment ahead of this browser's clock is skew, not a missing sample. The
+              reserves keep the line still as the age ticks and the first sample lands. */}
+          <span className="num">
+            last sample <Reserve widest="59 min ago">{snapshot ? formatAgo(Math.max(0, sampledAgo ?? 0)) : "unknown"}</Reserve>
+          </span>
+          <span className="num">
+            block <Reserve widest="000,000,000">{snapshot ? formatInteger(snapshot.block.number) : "unknown"}</Reserve>
+          </span>
           <span className="text-accent underline-offset-2 group-hover:underline">
             <span className="group-open:hidden">Data and method details</span>
             <span className="hidden group-open:inline">Hide details</span>
