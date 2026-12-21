@@ -76,9 +76,14 @@ export function roundCountdown(endAt: string, nowMs: number): string | null {
   return `${h > 0 ? `${h}:` : ""}${pad(Math.floor((left % 3600) / 60))}:${pad(left % 60)}`;
 }
 
-/** An amount of a token from its smallest unit: "0.0714", "22,355". */
-export function formatTokenAmount(raw: string, decimals: number): string {
+/** An amount of a token from its smallest unit, as a float in whole tokens. */
+export function tokenAmountNumber(raw: string, decimals: number): number {
   const unit = 10n ** BigInt(decimals);
   const v = toBigInt(raw);
-  return formatSignificant(Number(v / unit) + Number(v % unit) / Number(unit), 4);
+  return Number(v / unit) + Number(v % unit) / Number(unit);
+}
+
+/** An amount of a token from its smallest unit: "0.0714", "22,355". */
+export function formatTokenAmount(raw: string, decimals: number): string {
+  return formatSignificant(tokenAmountNumber(raw, decimals), 4);
 }

@@ -6,10 +6,10 @@ import { useLiveFrame } from "@/hooks/useSmoothedLive";
 import { useTicker } from "@/hooks/useTicker";
 import { heroSpan } from "@/lib/hero";
 import { pageHref } from "@/lib/pages";
-import { formatTipPrice, formatTokenAmount, roundCountdown, shareOf } from "@/lib/pga";
+import { formatTipPrice, formatTokenAmount, roundCountdown, shareOf, tokenAmountNumber } from "@/lib/pga";
 import { targetValues } from "@/lib/smoothing";
 import type { Activity, ActivityWindow, FastFeed, LiveSnapshot, OwnerAction } from "@/types";
-import { formatDateTime, formatEth, formatGasPerSecond, formatGweiFixed, formatInteger, formatMultiplierFixed, formatGwei } from "@/utils/format";
+import { formatDateTime, formatEth, formatGasPerSecond, formatGweiFixed, formatInteger, formatMultiplierFixed, formatGwei, freshUsdPrice, isEthPriced, weiToEthNumber, withUsd } from "@/utils/format";
 import { FeeGauge, type GaugeTip } from "./FeeGauge";
 import { HeroChartPanel, RESYNC_COPY, WAITING_COPY } from "./LiveHero";
 import { PageLead, useNetworkShell, type NetworkShellValue } from "./NetworkShell";
@@ -76,15 +76,16 @@ function Tile({ href, title, value, unit, hints }: { href: string; title: string
   );
 }
 
-function FastFeedTile({ href, feed }: { href: string; feed: FastFeed }) {
+function FastFeedTile({ href, feed, price }: { href: string; feed: FastFeed; price: number | null }) {
   const left = roundCountdown(feed.roundEndAt, useTicker(1000));
+  const perTicket = withUsd("Per ticket", tokenAmountNumber(feed.price, feed.decimals), isEthPriced(feed.token) ? price : null);
   return (
     <Tile
       href={href}
       title="Fast Feed"
       value={formatTokenAmount(feed.price, feed.decimals)}
       unit={feed.token}
-      hints={[`Per ticket, round ${formatInteger(feed.round)}${left ? `, ${left} left` : ", closing"}`, `${formatInteger(feed.roundSold)} sold of ${formatInteger(feed.roundTarget)} targeted`]}
+      hints={[`${perTicket}, round ${formatInteger(feed.round)}${left ? `, ${left} left` : ", closing"}`, `${formatInteger(feed.roundSold)} sold of ${formatInteger(feed.roundTarget)} targeted`]}
     />
   );
 }
@@ -149,6 +150,8 @@ function OverviewBody({
   const tip = gaugeTip(snapshot.activity, snapshot.minBaseFee);
   const minute = snapshot.activity?.minute ?? null;
   const tipsOff = snapshot.activity?.collectTips === false;
+  // A tile is a link, so its dollars are plain text: a HoverNote's focusable figure cannot sit inside an anchor.
+  const price = freshUsdPrice(snapshot.ethUsd, Date.parse(snapshot.sampledAt));
   const series = range === "live" ? null : seriesState.data;
   const zoomDomain: TimeDomain | null = range === "live" ? (frame.blocks.length >= 2 ? [-heroSpan(), 0] : null) : series && series.points.length >= 2 ? [series.from, series.to] : null;
   return (
@@ -206,16 +209,19 @@ function OverviewBody({
             title="Priority fees"
             value={minute ? formatEth(minute.tipsWei, { unit: false }) : "n/a"}
             unit={minute ? "ETH" : undefined}
-            hints={["Tips, last 60 s", minute ? `${shareOf(minute.tipped, minute.txs)} tipping, ${shareOf(minute.tipsWei, minute.feesWei)} of fees` : "Collecting the first minute"]}
+            hints={[minute ? withUsd("Tips, last 60 s", weiToEthNumber(minute.tipsWei), price) : "Tips, last 60 s", minute ? `${shareOf(minute.tipped, minute.txs)} tipping, ${shareOf(minute.tipsWei, minute.feesWei)} of fees` : "Collecting the first minute"]}
           />
         )}
-        {snapshot.fastFeed ? <FastFeedTile href={pageHref(name, "fast-feed")} feed={snapshot.fastFeed} /> : null}
+        {snapshot.fastFeed ? <FastFeedTile href={pageHref(name, "fast-feed")} feed={snapshot.fastFeed} price={price} /> : null}
         <Tile
           href={pageHref(name, "fees")}
           title="Fee flows"
           value={minute ? formatEth(minute.feesWei, { unit: false }) : "n/a"}
           unit={minute ? "ETH" : undefined}
-          hints={["All fees, last 60 s", minute ? `${formatInteger(minute.txs)} transactions${minute.medianFeeWei ? `, median ${formatEth(minute.medianFeeWei)}` : ""}` : "Collecting the first minute"]}
+          hints={[
+            minute ? withUsd("All fees, last 60 s", weiToEthNumber(minute.feesWei), price) : "All fees, last 60 s",
+            minute ? `${formatInteger(minute.txs)} transactions${minute.medianFeeWei ? `, median ${withUsd(formatEth(minute.medianFeeWei), weiToEthNumber(minute.medianFeeWei), price)}` : ""}` : "Collecting the first minute",
+          ]}
         />
       </div>
       <LatestAction action={actions?.[0]} href={pageHref(name, "base-fee", "owner")} />

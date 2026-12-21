@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { feedTotals } from "@/lib/pgaHistory";
 import type { LiveSnapshot, OwnerAction, PricerModel } from "@/types";
-import { formatGas, formatGasPerSecond, formatInteger } from "@/utils/format";
+import { formatGas, formatGasPerSecond, formatInteger, freshUsdPrice } from "@/utils/format";
 import { ConstraintCards } from "./ConstraintCards";
 import { FeeFlows } from "./FeeFlows";
 import { L1Section } from "./L1Section";
@@ -153,6 +153,8 @@ export function FastFeedPage() {
   const { name, snapshot, history, info } = useNetworkShell();
   const { series, error } = useKeptActivity(name, history);
   const feed = snapshot?.fastFeed;
+  const nowMs = snapshot ? Date.parse(snapshot.sampledAt) : 0;
+  const ethUsd = snapshot?.ethUsd ?? null;
   // Labelled by the range the loaded series is for, so a range still loading never borrows the next one's name.
   const inRange = useMemo(() => (series?.fastFeed ? { phrase: rangePhrase(series.range), ...feedTotals(series.fastFeed) } : null), [series]);
   return (
@@ -160,7 +162,7 @@ export function FastFeedPage() {
       <PageLead title="Fast Feed">Paid early access to the sequencer&apos;s transaction feed: tickets sold on chain in rounds, at a price that moves from round to round.</PageLead>
       <Section id="fast-feed" title="This round">
         {feed ? (
-          <FastFeedCard feed={feed} explorerUrl={info?.explorerUrl} inRange={inRange} />
+          <FastFeedCard feed={feed} explorerUrl={info?.explorerUrl} inRange={inRange} quote={{ ethUsd, nowMs }} />
         ) : (
           <p className="text-sm text-ink-2">{snapshot === null ? "Waiting for the first sample." : "This chain has no Fast Feed, or its round has not been read yet."}</p>
         )}
@@ -169,7 +171,7 @@ export function FastFeedPage() {
       {series?.fastFeed ? (
         <Section id="fast-feed-history" title="Ticket sales">
           {error ? <p className="mb-3 text-sm text-critical">Could not load ticket history: {error}</p> : null}
-          <FeedCard series={series} feed={series.fastFeed} />
+          <FeedCard series={series} feed={series.fastFeed} price={freshUsdPrice(ethUsd, nowMs)} />
         </Section>
       ) : null}
     </>

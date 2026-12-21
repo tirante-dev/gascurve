@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BlockPoint } from "@/types";
-import { formatTipPrice, formatTokenAmount, hourLabel, roundCountdown, shareOf, TIP_BAR_S, TIP_WINDOW_S, tipBars, tipOverBase } from "./pga";
+import { formatTipPrice, formatTokenAmount, hourLabel, roundCountdown, shareOf, TIP_BAR_S, TIP_WINDOW_S, tipBars, tipOverBase, tokenAmountNumber } from "./pga";
 
 function block(ts: number, activity: BlockPoint["activity"]): BlockPoint {
   return { number: ts, ts, gasUsed: 1, baseFee: "1", predictedBaseFee: null, backlogs: [], constraintBips: null, exponentBips: 0, minBaseFee: null, anchored: false, activity };
@@ -66,5 +66,7 @@ describe("formatting", () => {
   it("scales a token amount", () => {
     expect(formatTokenAmount("71400000000000000", 18)).toBe("0.0714");
     expect(formatTokenAmount("22355000000", 6)).toBe("22,355");
+    expect(tokenAmountNumber("71400000000000000", 18)).toBeCloseTo(0.0714, 12);
+    expect(tokenAmountNumber("1500000000000000000000", 18)).toBe(1500);
   });
 });
