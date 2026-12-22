@@ -3,13 +3,14 @@
 import { memo, useMemo, useState } from "react";
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useActivity } from "@/hooks/useActivity";
-import { formatTipPrice, formatTokenAmount, shareOf } from "@/lib/pga";
+import { formatTipPrice, formatTokenAmount, shareOf, tokenAmountNumber } from "@/lib/pga";
 import { coverageNote, feedRows, feedTotals, hasTipPrices, timeTicks, tipRows, type FeedRow, type TipRow } from "@/lib/pgaHistory";
 import type { ActivityRange, ActivitySeries, EthUsd, TicketSeries } from "@/types";
-import { formatDateTime, formatEth, formatInteger, formatSignificant, formatTick } from "@/utils/format";
+import { formatDateTime, formatEth, formatInteger, formatSignificant, formatTick, formatUsd, freshUsdPrice, isEthPriced, weiToEthNumber, withUsd } from "@/utils/format";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { Card, ChartFrame, Label, Legend, Section, Stat, TIME_AXIS_RIGHT } from "./primitives";
-import { BidLadder, TopContracts, Usd } from "./PriorityFees";
+import { BidLadder, TopContracts } from "./PriorityFees";
+import { Usd } from "./Usd";
 
 const TIPS_COLOR = "var(--series-1)";
 const P50_COLOR = "var(--series-2)";
@@ -20,7 +21,6 @@ const CHART_HEIGHT = 200;
 
 const stepTitle = (t: number) => formatDateTime(t);
 const weiText = (v: unknown) => (typeof v === "string" ? formatTipPrice(v) : "n/a");
-const eth = (v: unknown) => (typeof v === "number" ? `${formatSignificant(v, 3)} ETH` : "n/a");
 
 /** An axis value in gwei back to wei for formatTipPrice. Recharts can hand a log axis anything. */
 export function gweiTick(v: number): string {
@@ -28,19 +28,23 @@ export function gweiTick(v: number): string {
   return formatTipPrice(BigInt(Math.round(v * 1e9)).toString());
 }
 
-const TIP_ROWS: TooltipRow[] = [
-  { label: "tips paid", color: TIPS_COLOR, kind: "rect", value: (r) => eth(r.tips) },
-  { label: "median tip", color: P50_COLOR, value: (r) => weiText(r.p50Wei) },
-  { label: "90th percentile tip", color: P90_COLOR, value: (r) => weiText(r.p90Wei) },
-  { label: "transactions tipped", value: (r) => (typeof r.tippedTxs === "number" ? `${formatInteger(r.tippedTxs)} of ${formatInteger(Number(r.txs))}` : "not aggregated") },
-];
+/** `price` is dollars per ETH, or null to leave the tips in ETH alone. */
+function tipTooltip(price: number | null): TooltipRow[] {
+  return [
+    { label: "tips paid", color: TIPS_COLOR, kind: "rect", value: (r) => (typeof r.tips === "number" ? withUsd(`${formatSignificant(r.tips, 3)} ETH`, r.tips, price) : "n/a") },
+    { label: "median tip", color: P50_COLOR, value: (r) => weiText(r.p50Wei) },
+    { label: "90th percentile tip", color: P90_COLOR, value: (r) => weiText(r.p90Wei) },
+    { label: "transactions tipped", value: (r) => (typeof r.tippedTxs === "number" ? `${formatInteger(r.tippedTxs)} of ${formatInteger(Number(r.txs))}` : "not aggregated") },
+  ];
+}
 
 function timeAxis(series: ActivitySeries) {
   const span = series.end - series.start;
   return <XAxis dataKey="t" type="number" domain={[series.start, series.end]} ticks={timeTicks(series.start, series.end)} interval={0} tickFormatter={(t: number) => formatTick(t, span)} tickLine axisLine={false} height={18} />;
 }
 
-const TipsChart = memo(function TipsChart({ series, rows }: { series: ActivitySeries; rows: TipRow[] }) {
+const TipsChart = memo(function TipsChart({ series, rows, price }: { series: ActivitySeries; rows: TipRow[]; price: number | null }) {
+  const tooltip = useMemo(() => tipTooltip(price), [price]);
   return (
     <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Tips paid per ${formatStep(series.step)}, ${rangePhrase(series.range)}`}>
       <ResponsiveContainer width="100%" height="100%">
@@ -48,7 +52,7 @@ const TipsChart = memo(function TipsChart({ series, rows }: { series: ActivitySe
           <CartesianGrid vertical={false} />
           {timeAxis(series)}
           <YAxis tickFormatter={(v: number) => formatSignificant(v, 2)} tickLine={false} axisLine={false} width={52} />
-          <Tooltip isAnimationActive={false} content={(props) => <ChartTooltip {...props} title={stepTitle} rows={TIP_ROWS} />} />
+          <Tooltip isAnimationActive={false} content={(props) => <ChartTooltip {...props} title={stepTitle} rows={tooltip} />} />
           <Area dataKey="tips" type="stepAfter" stroke={TIPS_COLOR} fill={TIPS_COLOR} fillOpacity={0.25} connectNulls={false} isAnimationActive={false} />
         </ComposedChart>
       </ResponsiveContainer>
@@ -56,7 +60,8 @@ const TipsChart = memo(function TipsChart({ series, rows }: { series: ActivitySe
   );
 });
 
-const TipPriceChart = memo(function TipPriceChart({ series, rows }: { series: ActivitySeries; rows: TipRow[] }) {
+const TipPriceChart = memo(function TipPriceChart({ series, rows, price }: { series: ActivitySeries; rows: TipRow[]; price: number | null }) {
+  const tooltip = useMemo(() => tipTooltip(price), [price]);
   return (
     <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Median and 90th percentile tip per unit of gas, ${rangePhrase(series.range)}`}>
       <ResponsiveContainer width="100%" height="100%">
@@ -64,7 +69,7 @@ const TipPriceChart = memo(function TipPriceChart({ series, rows }: { series: Ac
           <CartesianGrid vertical={false} />
           {timeAxis(series)}
           <YAxis scale="log" domain={["auto", "auto"]} allowDataOverflow tickFormatter={gweiTick} tickLine={false} axisLine={false} width={72} />
-          <Tooltip isAnimationActive={false} content={(props) => <ChartTooltip {...props} title={stepTitle} rows={TIP_ROWS} />} />
+          <Tooltip isAnimationActive={false} content={(props) => <ChartTooltip {...props} title={stepTitle} rows={tooltip} />} />
           <Line dataKey="p90" stroke={P90_COLOR} dot={false} connectNulls={false} isAnimationActive={false} />
           <Line dataKey="p50" stroke={P50_COLOR} dot={false} connectNulls={false} isAnimationActive={false} />
         </ComposedChart>
@@ -73,17 +78,19 @@ const TipPriceChart = memo(function TipPriceChart({ series, rows }: { series: Ac
   );
 });
 
-function feedTooltip(feed: TicketSeries): TooltipRow[] {
+/** `price` is dollars per ETH; it prices the tickets only when they are sold in ETH or WETH. */
+function feedTooltip(feed: TicketSeries, price: number | null): TooltipRow[] {
+  const usd = isEthPriced(feed.token) ? price : null;
   return [
     { label: "tickets sold", color: TICKETS_COLOR, kind: "rect", value: (r) => formatInteger(Number(r.tickets)) },
-    { label: `highest price, ${feed.token}`, color: PRICE_COLOR, value: (r) => (typeof r.priceMax === "number" ? formatSignificant(r.priceMax, 4) : "no sale") },
-    { label: `lowest price, ${feed.token}`, value: (r) => (typeof r.priceMin === "number" ? formatSignificant(r.priceMin, 4) : "no sale") },
+    { label: `highest price, ${feed.token}`, color: PRICE_COLOR, value: (r) => (typeof r.priceMax === "number" ? withUsd(formatSignificant(r.priceMax, 4), r.priceMax, usd) : "no sale") },
+    { label: `lowest price, ${feed.token}`, value: (r) => (typeof r.priceMin === "number" ? withUsd(formatSignificant(r.priceMin, 4), r.priceMin, usd) : "no sale") },
     { label: "buyers", value: (r) => formatInteger(Number(r.buyers)) },
   ];
 }
 
-const FeedChart = memo(function FeedChart({ series, feed, rows }: { series: ActivitySeries; feed: TicketSeries; rows: FeedRow[] }) {
-  const tooltip = useMemo(() => feedTooltip(feed), [feed]);
+const FeedChart = memo(function FeedChart({ series, feed, rows, price }: { series: ActivitySeries; feed: TicketSeries; rows: FeedRow[]; price: number | null }) {
+  const tooltip = useMemo(() => feedTooltip(feed, price), [feed, price]);
   return (
     <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Fast Feed tickets sold and ticket price, ${rangePhrase(series.range)}`}>
       <ResponsiveContainer width="100%" height="100%">
@@ -115,7 +122,7 @@ function Totals({ series, ethUsd, nowMs, tips }: { series: ActivitySeries; ethUs
       <Stat label="Wallets" size="sm" value={formatInteger(total.senders)} hint={tips ? `${formatInteger(total.tippers)} tipped` : undefined} />
       {tips ? (
         <>
-          <Stat label="Tips paid" size="sm" value={formatEth(total.tipsWei, { unit: false })} unit="ETH" hint={<Usd wei={total.tipsWei} ethUsd={ethUsd} nowMs={nowMs} />} />
+          <Stat label="Tips paid" size="sm" value={formatEth(total.tipsWei, { unit: false })} unit="ETH" hint={<Usd eth={weiToEthNumber(total.tipsWei)} ethUsd={ethUsd} nowMs={nowMs} formatEth={() => formatEth(total.tipsWei, { unit: false })} alignSm="end" />} />
           <Stat label="Tipping" size="sm" value={shareOf(total.tipped, total.txs)} hint="of all transactions" />
           <Stat label="Tips on swaps" size="sm" value={shareOf(total.swapTipsWei, total.tipsWei)} hint="of all tips paid" />
           <Stat label="Tips wasted" size="sm" value={shareOf(total.failedTipsWei, total.tipsWei)} hint={`on ${formatInteger(total.tippedFailed)} failed transactions`} />
@@ -125,15 +132,18 @@ function Totals({ series, ethUsd, nowMs, tips }: { series: ActivitySeries; ethUs
   );
 }
 
-export function FeedCard({ series, feed }: { series: ActivitySeries; feed: TicketSeries }) {
+/** `price` is dollars per ETH, or null for no fresh quote. */
+export function FeedCard({ series, feed, price = null }: { series: ActivitySeries; feed: TicketSeries; price?: number | null }) {
   const rows = useMemo(() => feedRows(feed, series.start, series.end, series.step), [feed, series.start, series.end, series.step]);
   const totals = useMemo(() => feedTotals(feed), [feed]);
+  const revenueUsd = isEthPriced(feed.token) && price !== null ? ` (${formatUsd(tokenAmountNumber(totals.revenue, feed.decimals) * price)})` : "";
   return (
     <Card className="mt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <Label>Fast Feed tickets, {rangePhrase(series.range)}</Label>
         <span className="num text-xs text-ink-2">
           {formatInteger(totals.tickets)} tickets, {formatTokenAmount(totals.revenue, feed.decimals)} {feed.token}
+          {revenueUsd}
         </span>
       </div>
       {feed.points.length === 0 ? (
@@ -141,7 +151,7 @@ export function FeedCard({ series, feed }: { series: ActivitySeries; feed: Ticke
       ) : (
         <div className="mt-3 space-y-2">
           <Legend items={[{ label: "tickets sold, left axis", color: TICKETS_COLOR, kind: "rect" }, { label: `highest ticket price, ${feed.token}, right axis`, color: PRICE_COLOR }]} />
-          <FeedChart series={series} feed={feed} rows={rows} />
+          <FeedChart series={series} feed={feed} rows={rows} price={price} />
         </div>
       )}
     </Card>
@@ -184,6 +194,7 @@ export function PgaHistory({
 }) {
   const { series, error } = useKeptActivity(network, range);
   const rows = useMemo(() => (series ? tipRows(series) : []), [series]);
+  const price = freshUsdPrice(ethUsd, nowMs);
   if (series === null) return null;
   const tips = collectTips !== false;
   const note = coverageNote(series);
@@ -202,7 +213,7 @@ export function PgaHistory({
               <Card>
                 <Label>Tips paid, ETH per {formatStep(series.step)}</Label>
                 <div className="mt-3">
-                  <TipsChart series={series} rows={rows} />
+                  <TipsChart series={series} rows={rows} price={price} />
                 </div>
               </Card>
               <Card>
@@ -210,7 +221,7 @@ export function PgaHistory({
                 {hasTipPrices(rows) ? (
                   <div className="mt-3 space-y-2">
                     <Legend items={PRICE_LEGEND} />
-                    <TipPriceChart series={series} rows={rows} />
+                    <TipPriceChart series={series} rows={rows} price={price} />
                   </div>
                 ) : (
                   <p className="mt-3 text-sm text-ink-2">No tip prices to show: nobody tipped in a known step of this range.</p>
@@ -222,7 +233,7 @@ export function PgaHistory({
             <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
               <BidLadder minute={series.total} baseFee={baseFee} window={rangePhrase(series.range)} />
               <Card>
-                <TopContracts contracts={series.topContracts} total={series.total} explorerUrl={explorerUrl} />
+                <TopContracts contracts={series.topContracts} total={series.total} explorerUrl={explorerUrl} price={price} />
                 {series.topContracts.length === 0 ? <p className="text-sm text-ink-2">Nobody tipped in this range.</p> : null}
               </Card>
             </div>

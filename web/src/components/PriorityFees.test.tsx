@@ -32,6 +32,21 @@ describe("PriorityFees", () => {
     expect(screen.getByRole("link", { name: "Ticket contract" })).toBeTruthy();
   });
 
+  it("prices WETH tickets and revenue in dollars beside the token, and leaves any other token alone", () => {
+    const feed = { ...live.fastFeed!, token: "WETH", decimals: 18, price: "10000000000000000", totals: { tickets: 4, buyers: 2, revenue: "1000000000000000000", dayRevenue: "20000000000000000" } };
+    const ethUsd = { price: "3000", at: live.sampledAt, source: "test" };
+    const nowMs = Date.parse(live.sampledAt);
+    const { unmount } = render(<FastFeedCard feed={feed} quote={{ ethUsd, nowMs }} inRange={{ phrase: "last hour", revenue: "50000000000000000", tickets: 5 }} />);
+    // 0.01 WETH a ticket, 0.05 in range, 1 all time, at $3,000.
+    expect(screen.getByText("$30.00")).toBeTruthy();
+    expect(screen.getByText("$150.0")).toBeTruthy();
+    expect(screen.getByText("$3,000.0")).toBeTruthy();
+    expect(screen.getByText("5 tickets")).toBeTruthy();
+    unmount();
+    render(<FastFeedCard feed={{ ...feed, token: "USDC", decimals: 6 }} quote={{ ethUsd, nowMs }} />);
+    expect(screen.queryByText(/^\$/)).toBeNull();
+  });
+
   it("draws nothing for an api without activity", () => {
     expect(show({ ...live, activity: undefined }).container.innerHTML).toBe("");
     expect(show(null).container.innerHTML).toBe("");

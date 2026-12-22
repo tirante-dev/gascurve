@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   bipsToMultiplier,
   ETH_USD_MAX_AGE_MS,
+  formatUsd,
   formatUsdFixed,
   freshUsdPrice,
   bipsToX,
@@ -39,7 +40,9 @@ import {
   shortHash,
   toBigInt,
   usdMath,
+  isEthPriced,
   weiToEthNumber,
+  withUsd,
   unbroken,
   weiToGweiNumber,
   withUnit,
@@ -466,5 +469,40 @@ describe("fixed-width formatters", () => {
     const tiny = usdMath(0.0042, quote, now);
     expect(tiny?.line).toBe("0.00420 ETH × $1.00/ETH = <$0.01");
     expect(tiny?.description).toBe("less than 0.01 US dollars, 0.00420 ETH at 1.00 dollars per ETH, quoted by test 0 s ago");
+  });
+});
+
+describe("formatUsd and withUsd", () => {
+  it("puts the sign outside the dollar and bounds a sub-cent amount on either side of zero", () => {
+    expect(formatUsd(12.345)).toBe("$12.35");
+    expect(formatUsd(-4.1)).toBe("-$4.10");
+    expect(formatUsd(1240.5)).toBe("$1,240.5");
+    expect(formatUsd(0)).toBe("$0.00");
+    expect(formatUsd(0.004)).toBe("<$0.01");
+    expect(formatUsd(-0.004)).toBe(">-$0.01");
+    expect(formatUsd(Number.NaN)).toBe("n/a");
+  });
+
+  it("appends dollars only with a price and an amount", () => {
+    expect(withUsd("0.01 ETH", 0.01, 3000)).toBe("0.01 ETH ($30.00)");
+    expect(withUsd("0.01 ETH", 0.01, null)).toBe("0.01 ETH");
+    expect(withUsd("n/a", null, 3000)).toBe("n/a");
+    expect(withUsd("n/a", Number.NaN, 3000)).toBe("n/a");
+  });
+
+  it("prices ETH and WETH, nothing else", () => {
+    expect(isEthPriced("ETH")).toBe(true);
+    expect(isEthPriced("WETH")).toBe(true);
+    expect(isEthPriced("USDC")).toBe(false);
+  });
+
+  it("signs a negative amount in the working", () => {
+    const quote = { price: "2000", at: "2026-09-06T07:20:00Z", source: "test" };
+    const math = usdMath(-0.5, quote, Date.parse("2026-09-06T07:20:00Z"));
+    expect(math).toMatchObject({ prefix: "-$", usd: "1,000.0" });
+    expect(math?.description.startsWith("minus 1,000.0 US dollars")).toBe(true);
+    expect(usdMath(-0.000001, quote, Date.parse("2026-09-06T07:20:00Z"))).toMatchObject({ prefix: ">-$", usd: "0.01" });
+    expect(usdMath(-0.000001, quote, Date.parse("2026-09-06T07:20:00Z"))?.description.startsWith("less than 0.01 below zero")).toBe(true);
+    expect(usdMath(0.01, quote, Date.parse("2026-09-06T07:20:00Z"), (v) => String(v), "WETH")?.line).toBe("0.01 WETH × $2,000.0/ETH = $20.00");
   });
 });

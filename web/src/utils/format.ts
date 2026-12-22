@@ -308,7 +308,7 @@ export function freshUsdPrice(ethUsd: EthUsd | null | undefined, nowMs: number):
 /** One USD figure and the working behind it, in the three forms a tile needs. */
 export type UsdMath = {
   /** The sign and any upper-bound marker that sit before the fixed-width figure. */
-  prefix: "$" | "<$";
+  prefix: "$" | "-$" | "<$" | ">-$";
   /** The dollar figure alone: "0.04", or the "0.01" bound for a sub-cent amount. */
   usd: string;
   /** The multiplication on one line: "0.00000839 ETH × $4,182.3/ETH = $0.04". */
@@ -325,14 +325,14 @@ export type UsdMath = {
  * condition freshUsdPrice is null under. `formatEth` is how the caller renders the ETH amount elsewhere,
  * so the working quotes the figure the reader can see beside it rather than a second rounding.
  */
-export function usdMath(eth: number, ethUsd: EthUsd | null | undefined, nowMs: number, formatEth: (eth: number) => string = formatEthFixed): UsdMath | null {
+export function usdMath(eth: number, ethUsd: EthUsd | null | undefined, nowMs: number, formatEth: (eth: number) => string = formatEthFixed, unit = "ETH"): UsdMath | null {
   const price = freshUsdPrice(ethUsd, nowMs);
   if (price === null || !ethUsd) return null;
   const amount = eth * price;
-  const belowCent = amount > 0 && amount < 0.01;
-  const prefix = belowCent ? "<$" : "$";
-  const usd = belowCent ? "0.01" : formatUsdFixed(amount);
-  const ethText = `${formatEth(eth)} ETH`;
+  const belowCent = isBelowCent(amount);
+  const prefix = belowCent ? (amount < 0 ? ">-$" : "<$") : amount < 0 ? "-$" : "$";
+  const usd = belowCent ? "0.01" : formatUsdFixed(Math.abs(amount));
+  const ethText = `${formatEth(eth)} ${unit}`;
   const rate = formatUsdFixed(price);
   const age = formatDuration(Math.max(0, (nowMs - Date.parse(ethUsd.at)) / 1000));
   const line = `${ethText} × $${rate}/ETH = ${prefix}${usd}`;
@@ -342,8 +342,31 @@ export function usdMath(eth: number, ethUsd: EthUsd | null | undefined, nowMs: n
     usd,
     line,
     provenance,
-    description: `${belowCent ? "less than 0.01" : usd} US dollars, ${ethText} at ${rate} dollars per ETH, quoted by ${ethUsd.source} ${age} ago`,
+    description: `${belowCent ? (amount < 0 ? "less than 0.01 below zero" : "less than 0.01") : amount < 0 ? `minus ${usd}` : usd} US dollars, ${ethText} at ${rate} dollars per ETH, quoted by ${ethUsd.source} ${age} ago`,
   };
+}
+
+/** A nonzero amount that would round to zero cents: it reads as "<$0.01" or ">-$0.01", never "$0.00". */
+function isBelowCent(usd: number): boolean {
+  return usd !== 0 && Math.abs(usd) < 0.01;
+}
+
+/** A dollar amount with its sign outside the "$": "$12.35", "-$4.10", "<$0.01", ">-$0.01". */
+export function formatUsd(usd: number): string {
+  if (!Number.isFinite(usd)) return "n/a";
+  if (isBelowCent(usd)) return usd < 0 ? ">-$0.01" : "<$0.01";
+  return `${usd < 0 ? "-" : ""}$${formatUsdFixed(Math.abs(usd))}`;
+}
+
+/** An ETH figure's text followed by its dollar value, "0.0123 ETH ($45.67)", or the text alone with no price or no amount. */
+export function withUsd(text: string, eth: unknown, price: number | null): string {
+  if (price === null || typeof eth !== "number" || !Number.isFinite(eth)) return text;
+  return `${text} (${formatUsd(eth * price)})`;
+}
+
+/** WETH redeems one to one for ETH, so both price at the ETH quote. Any other token has no price here. */
+export function isEthPriced(token: string): boolean {
+  return token === "ETH" || token === "WETH";
 }
 
 /** Plain integer with thousands separators. */
