@@ -108,8 +108,8 @@ describe("HowItWorks", () => {
     expect(screen.queryByText("0.02 gwei")).toBeNull();
     expect(screen.queryByText(/The dot marks the live x/)).toBeNull();
     expect(screen.getByRole("figure", { name: /Degree-4 Taylor polynomial/ })).toBeInTheDocument();
-    // The header falls back to the route's name for a network the api has not described.
-    expect(screen.getByText("robinhood")).toBeInTheDocument();
+    // The header falls back to the published name for a network the api has not described.
+    expect(screen.getByText("Robinhood Chain · chain 4663")).toBeInTheDocument();
   });
 
   it("drops the set's provenance under a sample whose pricing model is unidentified", () => {

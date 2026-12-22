@@ -52,6 +52,17 @@ export function Figure({ children, ch, className = "" }: { children: ReactNode; 
   );
 }
 
+/** Holds the width of the longest text a slot can show, so swapping one for another never moves its neighbours.
+ * The reserve is a pseudo-element: it takes space but no part in the text a reader or a test sees. */
+export function Reserve({ widest, className = "", children }: { widest: string; className?: string; children: ReactNode }) {
+  // Top-aligned: emptied, a grid has no baseline, and one sat on the line's would make the line taller.
+  return (
+    <span className={`inline-grid align-top after:invisible after:content-[attr(data-reserve)] after:[grid-area:1/1] ${className}`} data-reserve={widest}>
+      <span className="[grid-area:1/1]">{children}</span>
+    </span>
+  );
+}
+
 /** Which edge of the tile a HoverNote panel lines up with, so it opens into the card rather than over its edge. */
 export type NoteAlign = "start" | "end";
 
@@ -208,6 +219,8 @@ export const STATUS_COPY: Record<LiveStatus, { label: string; detail: string }> 
   polling: { label: "REST fallback", detail: "Browser transport: WebSocket unavailable, polling /live every 2 s while retrying" },
 };
 
+const WIDEST_STATUS_LABEL = Object.values(STATUS_COPY).reduce((a, b) => (b.label.length > a.length ? b.label : a), "");
+
 export function StatusPill({ status, announce = true }: { status: LiveStatus; announce?: boolean }) {
   const copy = STATUS_COPY[status];
   return (
@@ -218,7 +231,7 @@ export function StatusPill({ status, announce = true }: { status: LiveStatus; an
       aria-live={announce ? "polite" : undefined}
     >
       <span className="inline-block h-2 w-2 rounded-full bg-accent-2" aria-hidden="true" />
-      {copy.label}
+      <Reserve widest={WIDEST_STATUS_LABEL}>{copy.label}</Reserve>
     </span>
   );
 }

@@ -7,13 +7,24 @@ import { AVERAGE_WINDOW_S, isShortWindow, SAWTOOTH_WINDOW_S, sawtoothChart, sawt
 import type { BlockPoint, Constraint, LegacyParams, LiveSnapshot } from "@/types";
 import { niceStep } from "@/lib/hero";
 import { constraintGauge, constraintGaugeNote, constraintGaugeSpanLabel, contributionRampStep, legacyGauge, legacyGaugeNote, legacyGaugeSpanLabel, seriesColor } from "@/utils/chart";
-import { FIXED_WIDTH_CH, formatDrainEquivalence, formatDuration, formatGas, formatGasPerSecond, formatInteger, formatPercent, gasParts, gasPerSecondParts, unbroken } from "@/utils/format";
+import { drainScenario, FIXED_WIDTH_CH, formatDuration, formatGas, formatGasPerSecond, formatInteger, formatPercent, gasParts, gasPerSecondParts, unbroken } from "@/utils/format";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { RESYNC_COPY, WAITING_COPY } from "./LiveHero";
 import { chartView } from "@/lib/chartViews";
 import { EnlargeLink } from "./ChartActions";
 import { Bips, Card, ChartFrame, Figure, HoverNote, Label, Stat, Swatch, type ChartHeight } from "./primitives";
 import { TimeZoomSurface, useTimeZoomChart } from "./TimeZoom";
+
+/** The drain time keeps a reserved width, so a backlog moving between bands never rewraps the sentence around it. */
+function DrainScenario({ backlog, target }: { backlog: number; target: number }) {
+  const scenario = drainScenario(backlog, target);
+  if (scenario === null) return <>n/a</>;
+  return (
+    <>
+      Deterministic scenario: <Figure ch={FIXED_WIDTH_CH.drain}>{scenario.time}</Figure> to drain at {scenario.rate} with zero new load. Not a forecast.
+    </>
+  );
+}
 
 /**
  * A meter whose fill carries magnitude on the sequential ramp; the track is an
@@ -173,7 +184,9 @@ function ConstraintCard({ network, c, index, backlog, bips, share, samples, plac
             <span className="text-xs text-ink-2">{gasParts(backlog, true).unit}</span>
           </dd>
           {/* This is a zero-new-load scenario, not a forecast of future demand. */}
-          <dd className="num text-xs text-ink-3">{formatDrainEquivalence(backlog, c.target)}</dd>
+          <dd className="num text-xs text-ink-3">
+            <DrainScenario backlog={backlog} target={c.target} />
+          </dd>
         </div>
         <div>
           <Label>x{index + 1}</Label>
@@ -182,7 +195,9 @@ function ConstraintCard({ network, c, index, backlog, bips, share, samples, plac
           </dd>
           {/* `relative` is what the note anchors to: against the word it would run off a phone's screen. */}
           <dd className="num relative text-xs text-ink-3">
-            backlog / (target × window), <Bips value={bips} />
+            {/* On a line of its own: run on after the formula, a figure gaining a digit would rewrap the card. */}
+            <span className="block">backlog / (target × window)</span>
+            <Bips value={bips} />
           </dd>
         </div>
       </dl>
@@ -249,7 +264,9 @@ function LegacyCard({ legacy, backlog, bips }: { legacy: LegacyParams; backlog: 
             <span className="text-xs text-ink-2">{gasParts(backlog, true).unit}</span>
           </dd>
           {/* The legacy pricer drains at the speed limit when no new load arrives. */}
-          <dd className="num text-xs text-ink-3">{formatDrainEquivalence(backlog, legacy.speedLimit)} · x = {x.toFixed(4)}</dd>
+          <dd className="num text-xs text-ink-3">
+            <DrainScenario backlog={backlog} target={legacy.speedLimit} /> · x = {x.toFixed(4)}
+          </dd>
         </div>
       </dl>
       <div className="mt-4">
@@ -360,7 +377,7 @@ export function SawtoothPanel({
         <Stat label="Target" value={target.value} unit={target.unit} size="sm" />
         <Stat label="Window" value={formatDuration(c.window)} size="sm" />
         <Stat label="Threshold" value={threshold.value} unit={threshold.unit} size="sm" hint={drainLabel(c.target)} />
-        <Stat label={`Backlog (avg ${AVERAGE_WINDOW_S} s)`} value={<Figure ch={FIXED_WIDTH_CH.gas}>{average.value}</Figure>} unit={average.unit} size="sm" hint={formatDrainEquivalence(backlog, c.target)} />
+        <Stat label={`Backlog (avg ${AVERAGE_WINDOW_S} s)`} value={<Figure ch={FIXED_WIDTH_CH.gas}>{average.value}</Figure>} unit={average.unit} size="sm" hint={<DrainScenario backlog={backlog} target={c.target} />} />
       </div>
       <Sawtooth samples={samples} color={seriesColor(index)} target={c.target} index={index} places={places} nowMs={nowMs} height={height} />
       <p className="mt-2 text-xs text-ink-3">
