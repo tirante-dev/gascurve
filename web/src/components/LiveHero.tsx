@@ -754,7 +754,8 @@ export function LiveHeroView({
   );
   if (!snapshot) {
     return (
-      <div className="vw-card p-5 text-sm text-ink-2" aria-busy="true">
+      // The card that replaces it reaches past the fold at every width, so a screen's height keeps what follows out of view.
+      <div className="vw-card min-h-svh p-5 text-sm text-ink-2" aria-busy="true">
         <div className="flex items-center justify-between">
           <span>{resyncing ? RESYNC_COPY : WAITING_COPY}</span>
           <StatusPill status={status} announce={false} />

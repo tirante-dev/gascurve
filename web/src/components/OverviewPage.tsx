@@ -9,11 +9,11 @@ import { pageHref } from "@/lib/pages";
 import { formatTipPrice, formatTokenAmount, roundCountdown, shareOf, tokenAmountNumber } from "@/lib/pga";
 import { targetValues } from "@/lib/smoothing";
 import type { Activity, ActivityWindow, FastFeed, LiveSnapshot, OwnerAction } from "@/types";
-import { formatDateTime, formatEth, formatGasPerSecond, formatGweiFixed, formatInteger, formatMultiplierFixed, formatGwei, freshUsdPrice, isEthPriced, weiToEthNumber, withUsd } from "@/utils/format";
+import { FIXED_WIDTH_CH, formatDateTime, formatEth, formatGasPerSecond, formatGweiFixed, formatInteger, formatMultiplierFixed, formatGwei, freshUsdPrice, isEthPriced, weiToEthNumber, withUsd } from "@/utils/format";
 import { FeeGauge, type GaugeTip } from "./FeeGauge";
 import { HeroChartPanel, RESYNC_COPY, WAITING_COPY } from "./LiveHero";
 import { PageLead, useNetworkShell, type NetworkShellValue } from "./NetworkShell";
-import { Label, StatusPill } from "./primitives";
+import { Figure, Label, StatusPill } from "./primitives";
 import { TimeZoomControls, TimeZoomProvider, type TimeDomain } from "./TimeZoom";
 
 const TIPPER_QUANTILES = [
@@ -54,7 +54,11 @@ export function gaugeTip(activity: Activity | null | undefined, floorWei?: strin
 }
 
 /** A drill-down tile: the page it opens, the figure that summarises it and a line or two under that. */
-function Tile({ href, title, value, unit, hints }: { href: string; title: string; value: ReactNode; unit?: string; hints: ReactNode[] }) {
+/** Three significant digits under 1, four decimals over it: eight characters covers both up to 999. */
+const TILE_AMOUNT_CH = 8;
+
+/** `ch` reserves the figure's width, so the unit after it stays put as the value changes length. */
+function Tile({ href, title, value, ch, unit, hints }: { href: string; title: string; value: ReactNode; ch?: number; unit?: string; hints: string[] }) {
   return (
     <Link href={href} className="vw-card group block p-4 transition-colors hover:border-accent focus-visible:border-accent">
       <div className="flex items-center justify-between">
@@ -64,11 +68,12 @@ function Tile({ href, title, value, unit, hints }: { href: string; title: string
         </span>
       </div>
       <div className="num mt-2 text-2xl leading-none text-ink">
-        {value}
+        {ch ? <Figure ch={ch}>{value}</Figure> : value}
         {unit ? <span className="ml-1 text-sm font-normal text-ink-2">{unit}</span> : null}
       </div>
+      {/* One line each, whatever the figures: a hint that wrapped as its value grew would move the row and the page under it. */}
       {hints.map((hint, i) => (
-        <div key={i} className="mt-1.5 text-xs text-ink-3">
+        <div key={i} className="mt-1.5 truncate text-xs text-ink-3" title={hint}>
           {hint}
         </div>
       ))}
@@ -84,13 +89,23 @@ function FastFeedTile({ href, feed, price }: { href: string; feed: FastFeed; pri
       href={href}
       title="Fast Feed"
       value={formatTokenAmount(feed.price, feed.decimals)}
+      ch={TILE_AMOUNT_CH}
       unit={feed.token}
       hints={[`${perTicket}, round ${formatInteger(feed.round)}${left ? `, ${left} left` : ", closing"}`, `${formatInteger(feed.roundSold)} sold of ${formatInteger(feed.roundTarget)} targeted`]}
     />
   );
 }
 
-function LatestAction({ action, href }: { action: OwnerAction | undefined; href: string }) {
+function LatestAction({ actions, href }: { actions: OwnerAction[] | null; href: string }) {
+  // While the list loads its line is held open: the footer sits at the fold on a desktop, and a line
+  // arriving above it would push it down.
+  if (actions === null)
+    return (
+      <p className="mt-4 text-sm" aria-hidden="true">
+        &nbsp;
+      </p>
+    );
+  const action = actions[0];
   if (action === undefined) return null;
   return (
     <p className="mt-4 text-sm text-ink-2">
@@ -115,7 +130,9 @@ export function OverviewPage() {
       <div className="relative isolate mt-4">
         <div className="vw-horizon" aria-hidden="true" />
         {snapshot === null ? (
-          <div className="vw-card p-5 text-sm text-ink-2" aria-busy="true">
+          // As tall as the card, tiles and owner-action line that replace it (measured at lg and xl; below lg
+          // they outgrow the screen), so the first sample fills the space rather than pushing the page down.
+          <div className="vw-card min-h-svh p-5 text-sm text-ink-2 lg:min-h-[37.75rem] xl:min-h-[39rem]" aria-busy="true">
             <div className="flex items-center justify-between">
               <span>{smooth.resyncing ? RESYNC_COPY : WAITING_COPY}</span>
               <StatusPill status={status} announce={false} />
@@ -198,6 +215,7 @@ function OverviewBody({
           href={pageHref(name, "base-fee")}
           title="Base fee"
           value={formatGweiFixed(v.baseFeeGwei)}
+          ch={FIXED_WIDTH_CH.gwei}
           unit="gwei"
           hints={[`${formatMultiplierFixed(v.multiplier)}× the floor, x ${v.exponent.toFixed(4)}`, v.gasPerSecond60 === null ? "Load, 60 s: n/a" : `Load, 60 s: ${formatGasPerSecond(v.gasPerSecond60)}`]}
         />
@@ -208,6 +226,7 @@ function OverviewBody({
             href={pageHref(name, "priority-fees")}
             title="Priority fees"
             value={minute ? formatEth(minute.tipsWei, { unit: false }) : "n/a"}
+            ch={minute ? TILE_AMOUNT_CH : undefined}
             unit={minute ? "ETH" : undefined}
             hints={[minute ? withUsd("Tips, last 60 s", weiToEthNumber(minute.tipsWei), price) : "Tips, last 60 s", minute ? `${shareOf(minute.tipped, minute.txs)} tipping, ${shareOf(minute.tipsWei, minute.feesWei)} of fees` : "Collecting the first minute"]}
           />
@@ -217,14 +236,15 @@ function OverviewBody({
           href={pageHref(name, "fees")}
           title="Fee flows"
           value={minute ? formatEth(minute.feesWei, { unit: false }) : "n/a"}
+          ch={minute ? TILE_AMOUNT_CH : undefined}
           unit={minute ? "ETH" : undefined}
           hints={[
             minute ? withUsd("All fees, last 60 s", weiToEthNumber(minute.feesWei), price) : "All fees, last 60 s",
-            minute ? `${formatInteger(minute.txs)} transactions${minute.medianFeeWei ? `, median ${withUsd(formatEth(minute.medianFeeWei), weiToEthNumber(minute.medianFeeWei), price)}` : ""}` : "Collecting the first minute",
+            minute ? `${formatInteger(minute.txs)} txs${minute.medianFeeWei ? `, median ${withUsd(formatEth(minute.medianFeeWei), weiToEthNumber(minute.medianFeeWei), price)}` : ""}` : "Collecting the first minute",
           ]}
         />
       </div>
-      <LatestAction action={actions?.[0]} href={pageHref(name, "base-fee", "owner")} />
+      <LatestAction actions={actions} href={pageHref(name, "base-fee", "owner")} />
     </>
   );
 }

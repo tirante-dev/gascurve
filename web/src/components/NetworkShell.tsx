@@ -14,13 +14,14 @@ import { getStatus, listNetworks } from "@/lib/api/networks";
 import { heroRange, heroRangeOnServer, setHeroRange, subscribeHeroRange, type HeroRange } from "@/lib/hero";
 import { latestConstraintAction } from "@/lib/ownerActions";
 import { historyRange, legacyAnchorHref, pageFromPath, pageHref, PAGES, rangeFromSearch, searchWithRange, type PageId } from "@/lib/pages";
+import { siteNetwork } from "@/lib/seo";
 import type { LiveSnapshot, LiveStatus, Network, OwnerAction, PricerModel, Series, SeriesRange } from "@/types";
 import { canonicalNetworkName, findNetwork, isUnknownNetwork, matchingNetworkStatus, networkPricerModel } from "@/utils/network";
 import { DataFooter } from "./DataFooter";
 import { HERO_RANGE_OPTIONS } from "./LiveHero";
 import { NetworkSwitcher } from "./NetworkSwitcher";
 import { HowItWorksLink, PageHeader } from "./PageHeader";
-import { StatusPill } from "./primitives";
+import { Reserve, StatusPill } from "./primitives";
 import { RangeTabs } from "./RangeTabs";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -117,14 +118,23 @@ function PageTabs({ name, current, snapshot, range }: { name: string; current: P
   );
 }
 
+const LIVE_CAPTION = "Live: last 2 min, history: last 1h · times local";
+
 /** The one range control and the one statement of what the times mean, on every page. */
 function RangeBar({ range, onChange, status, loading }: { range: HeroRange; onChange: (range: HeroRange) => void; status: LiveStatus; loading: boolean }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
       <RangeTabs options={HERO_RANGE_OPTIONS} value={range} onChange={onChange} label="Time range for every chart" loading={loading} />
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs text-ink-3">{range === "live" ? "Live: last 2 min, history: last 1h · times local" : "Times local"}</span>
-        <StatusPill status={status} announce={false} />
+        {/* The server renders Live and the browser may restore another range: the reserve keeps that swap in place. */}
+        <span className="text-xs text-ink-3">
+          <Reserve widest={LIVE_CAPTION} className="lg:text-right">{range === "live" ? LIVE_CAPTION : "Times local"}</Reserve>
+        </span>
+        {/* First on its own row below lg, so the caption's reserved width trails off the end rather than
+            opening a gap before the pill. */}
+        <span className="flex max-lg:order-first">
+          <StatusPill status={status} announce={false} />
+        </span>
       </div>
     </div>
   );
@@ -167,7 +177,7 @@ export function NetworkShell({ network: routeNetwork, children }: { network: str
   const networkStatus = useMemo(() => matchingNetworkStatus(apiStatus.data, snapshot, info, name), [apiStatus.data, snapshot, info, name]);
   // A disabled network is left out of /networks and /live, so only /status still knows it.
   const disabled = networkStatus?.status === "disabled";
-  const displayName = info?.displayName ?? name;
+  const displayName = info?.displayName ?? siteNetwork(name)?.displayName ?? name;
 
   // A chain-id route (/4663) is valid; once the server confirms the network, move to its name.
   const canonical = canonicalNetworkName(name, live.networkInfo);

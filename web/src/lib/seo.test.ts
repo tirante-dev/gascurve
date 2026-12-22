@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_NETWORK } from "@/hooks/useNetwork";
-import { CARD_IMAGE, CARD_SIZE, DEFAULT_SITE_URL, PRIMARY_NETWORK, SITE_DESCRIPTION, SITE_NETWORKS, SITE_TITLE, SITE_URL, absoluteUrl, cardImage, cardPath, networkDisplayName, networkPageMetadata, normalizeSiteUrl, pageMetadata } from "@/lib/seo";
+import { CARD_IMAGE, CARD_SIZE, DEFAULT_SITE_URL, PRIMARY_NETWORK, SITE_DESCRIPTION, SITE_NETWORKS, SITE_TITLE, SITE_URL, absoluteUrl, cardImage, cardPath, networkDisplayName, networkPageMetadata, normalizeSiteUrl, pageMetadata, siteNetwork } from "@/lib/seo";
 import { pageHref, PAGES } from "@/lib/pages";
 
 describe("normalizeSiteUrl", () => {
@@ -116,6 +116,14 @@ describe("SITE_NETWORKS", () => {
     // A redirect to a chain the site does not lead with would undercut every
     // title and priority built on PRIMARY_NETWORK.
     expect(PRIMARY_NETWORK).toBe(DEFAULT_NETWORK);
+  });
+});
+
+describe("siteNetwork", () => {
+  it("finds a published network by name or by the chain id a route may carry", () => {
+    expect(siteNetwork("robinhood")?.chainId).toBe(4663);
+    expect(siteNetwork("421614")?.name).toBe("arbitrum-sepolia");
+    expect(siteNetwork("base")).toBeUndefined();
   });
 });
 
