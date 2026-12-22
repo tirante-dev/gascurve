@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.10.0](https://github.com/tirante-dev/gascurve/compare/v1.9.0...v1.10.0) (2026-12-22)
+
+
+### Features
+
+* **web:** show the USD value beside every ETH and WETH fee ([#234](https://github.com/tirante-dev/gascurve/issues/234)) ([f9d99b5](https://github.com/tirante-dev/gascurve/commit/f9d99b5f382c23d9dbe7d7ef5a3ecbb9eee0fdf5))
+
+
+### Bug Fixes
+
+* **web:** stop the page shifting on load and as live values change ([#235](https://github.com/tirante-dev/gascurve/issues/235)) ([99aab70](https://github.com/tirante-dev/gascurve/commit/99aab70d27e3324e66d3d6cf326a9761c313ce95))
+
 ## [1.9.0](https://github.com/tirante-dev/gascurve/compare/v1.8.0...v1.9.0) (2026-12-19)
 
 
