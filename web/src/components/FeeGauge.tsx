@@ -29,7 +29,8 @@ import {
   R_TICK_MINOR,
   R_TICK_OUT,
 } from "@/lib/dial";
-import { FIXED_WIDTH_CH, formatGweiFixed, formatMultiplierFixed } from "@/utils/format";
+import { formatTipPrice } from "@/lib/pga";
+import { FIXED_WIDTH_CH, formatGweiFixed, formatMultiplierFixed, weiToGweiNumber } from "@/utils/format";
 import { Figure, HoverNote, Term } from "./primitives";
 
 /** How far the unlit ring is turned down. It has to read as the same tube as the lit stretch, unpowered. */
@@ -121,6 +122,46 @@ function readingText(reading: GaugeReading, floorGwei: string, baseFeeGwei: numb
 }
 
 /**
+ * The going tip, for the gauge that reads the whole price, per unit of gas over the last minute.
+ * `medianWei` is what the median transaction tipped, counting those that tipped nothing, so null when
+ * fewer than half tipped; `p90Wei` is the 90th percentile among tippers. `note` stands in for the split
+ * when there is no tip to add. `floorWei` places prices on the dial without leaning on the multiplier,
+ * which rounds to zero bips under a floor raised past the base fee.
+ */
+export type GaugeTip = { medianWei: string | null; p90Wei: string | null; note: string; floorWei?: string };
+
+export type TipDial = { totalGwei: number; totalMultiple: number; basePosition: number; totalPosition: number; p90Position: number | null };
+
+/**
+ * Where the base fee, the base fee plus the median tip, and plus the 90th percentile tip sit on the dial.
+ * The dial reads multiples of the floor: by the floor itself where the tip carries it, else by the ratio
+ * of the multiplier to the base fee. With neither, the tip is drawn at the base.
+ */
+export function tipDial(baseFeeGwei: number, multiplier: number, tip: GaugeTip): TipDial {
+  const median = tip.medianWei === null ? 0 : weiToGweiNumber(tip.medianWei);
+  const p90 = tip.p90Wei === null ? null : weiToGweiNumber(tip.p90Wei);
+  const floor = tip.floorWei === undefined ? 0 : weiToGweiNumber(tip.floorWei);
+  const scale = floor > 0 ? 1 / floor : baseFeeGwei > 0 && Number.isFinite(multiplier) ? multiplier / baseFeeGwei : 0;
+  const at = (gwei: number) => (scale > 0 ? dialPosition(gwei * scale) : dialPosition(multiplier));
+  const totalGwei = baseFeeGwei + median;
+  return {
+    totalGwei,
+    totalMultiple: scale > 0 ? totalGwei * scale : multiplier,
+    basePosition: dialPosition(multiplier),
+    totalPosition: at(totalGwei),
+    p90Position: p90 === null ? null : at(baseFeeGwei + p90),
+  };
+}
+
+// The site's second accent: the ring's own ramp is magenta, and the tip has to read as something else.
+const TIP_COLOR = "var(--accent-2)";
+
+const TOTAL_NOTE = [
+  "what the median transaction of the last 60 s paid per unit of gas: the base fee plus its tip",
+  "counting those that tipped nothing, so it is the base fee alone while fewer than half tip",
+] as const;
+
+/**
  * The base fee as an instrument: a ring lit from the floor to the multiplier, a needle at the reading,
  * and the figure on the grid below the horizon. Nothing but the needle is drawn inside the arc, because
  * a six digit figure does not fit a semicircle at every rail width.
@@ -128,13 +169,18 @@ function readingText(reading: GaugeReading, floorGwei: string, baseFeeGwei: numb
  * The face and the ground are tokens, so the gauge sits on the card in light and on an inset dark panel
  * in dark without a second markup tree.
  */
-export function FeeGauge({ baseFeeGwei, floorGwei, multiplier, exponent }: { baseFeeGwei: number; floorGwei: string; multiplier: number; exponent: number }) {
+export function FeeGauge({ baseFeeGwei, floorGwei, multiplier, exponent, tip }: { baseFeeGwei: number; floorGwei: string; multiplier: number; exponent: number; tip?: GaugeTip }) {
   const uid = useId();
-  const reading = gaugeReading(multiplier);
+  const dial = tip === undefined ? null : tipDial(baseFeeGwei, multiplier, tip);
+  // With a tip the needle and the over-floor figure read the whole price; the base fee keeps its stretch of ring.
+  const reading = gaugeReading(dial === null ? multiplier : dial.totalMultiple);
   // A broken reading leaves the needle at rest on the floor and the ring unlit; off scale pins it at the top.
-  const dialValue = reading.kind === "unavailable" ? 1 : reading.kind === "off-scale" ? DIAL_MAX : multiplier;
+  const dialValue = reading.kind === "unavailable" ? 1 : reading.kind === "off-scale" ? DIAL_MAX : dial === null ? multiplier : dial.totalMultiple;
   const position = dialPosition(dialValue);
-  const { lines, description } = readingText(reading, floorGwei, baseFeeGwei, multiplier);
+  // The base fee keeps its own stretch even when a tip throws the whole price off scale.
+  const basePosition = dial === null ? position : reading.kind === "unavailable" ? 0 : Math.min(dial.basePosition, position);
+  const headline = dial === null ? baseFeeGwei : dial.totalGwei;
+  const { lines, description } = readingText(reading, floorGwei, headline, dial === null ? multiplier : dial.totalMultiple);
   return (
     <div className="vw-gauge mx-auto w-full max-w-[220px] rounded-md sm:max-w-[280px] lg:max-w-none" data-testid="fee-gauge">
       <svg viewBox={`0 0 ${DIAL_VIEW_W} ${DIAL_VIEW_H}`} className="block h-auto w-full" aria-hidden="true" focusable="false">
@@ -168,7 +214,13 @@ export function FeeGauge({ baseFeeGwei, floorGwei, multiplier, exponent }: { bas
         <path d={dialArc(0, 1, R_BEZEL)} fill="none" stroke={`url(#${uid}-chrome)`} strokeWidth={1.6} opacity={0.9} />
         <Ticks />
         <path d={dialArc(0, 1)} fill="none" stroke={`url(#${uid}-pressure)`} strokeWidth={PRESSURE_WIDTH} strokeLinecap="butt" opacity={DIM} data-pressure="track" />
-        {position > 0 ? <path d={dialArc(0, position)} fill="none" stroke={`url(#${uid}-pressure)`} strokeWidth={PRESSURE_WIDTH} strokeLinecap="butt" filter={`url(#${uid}-neon)`} data-pressure="reading" data-position={position.toFixed(4)} /> : null}
+        {basePosition > 0 ? <path d={dialArc(0, basePosition)} fill="none" stroke={`url(#${uid}-pressure)`} strokeWidth={PRESSURE_WIDTH} strokeLinecap="butt" filter={`url(#${uid}-neon)`} data-pressure="reading" data-position={basePosition.toFixed(4)} /> : null}
+        {dial !== null && reading.kind !== "unavailable" && position > basePosition ? (
+          <path d={dialArc(basePosition, position)} fill="none" stroke={TIP_COLOR} strokeWidth={PRESSURE_WIDTH} strokeLinecap="butt" filter={`url(#${uid}-soft)`} data-pressure="tip" data-position={position.toFixed(4)} />
+        ) : null}
+        {dial !== null && reading.kind === "value" && dial.p90Position !== null && dial.p90Position > position ? (
+          <path d={dialArc(position, dial.p90Position)} fill="none" stroke={TIP_COLOR} strokeWidth={PRESSURE_WIDTH} strokeDasharray="2 2" opacity={0.5} data-pressure="tip-p90" data-position={dial.p90Position.toFixed(4)} />
+        ) : null}
         <line x1={6} y1={DIAL_CY} x2={DIAL_VIEW_W - 6} y2={DIAL_CY} stroke="var(--gauge-horizon)" strokeWidth={1.1} filter={`url(#${uid}-soft)`} />
         <polygon
           points={needlePoints(dialValue)
@@ -186,14 +238,15 @@ export function FeeGauge({ baseFeeGwei, floorGwei, multiplier, exponent }: { bas
         <Grid maskId={`${uid}-grid`} />
         <div className="vw-readout relative px-2 pt-2.5 pb-1.5 text-center">
           <div className="text-[11px] font-medium uppercase tracking-[0.1em] text-label">
-            <Term lines={BASE_FEE_NOTE}>Base fee now</Term>
+            {tip === undefined ? <Term lines={BASE_FEE_NOTE}>Base fee now</Term> : <Term lines={TOTAL_NOTE}>Gas price now</Term>}
           </div>
           <div className="num mt-1 text-4xl leading-none tracking-tight text-ink sm:text-5xl">
             <Figure ch={FIXED_WIDTH_CH.gwei} className="vw-hero">
-              {formatGweiFixed(baseFeeGwei)}
+              {formatGweiFixed(headline)}
             </Figure>
             <span className="ml-1.5 text-lg font-normal text-ink-2">gwei</span>
           </div>
+          {tip === undefined ? null : <TipSplit baseFeeGwei={baseFeeGwei} tip={tip} />}
           <div className="num mt-2 text-sm text-ink" data-testid="fee-gauge-multiplier">
             <HoverNote lines={lines} description={description} flow="inline">
               {reading.kind === "value" ? (
@@ -206,12 +259,15 @@ export function FeeGauge({ baseFeeGwei, floorGwei, multiplier, exponent }: { bas
                 "unavailable"
               )}
             </HoverNote>
-            {reading.kind === "unavailable" ? null : <span className="ml-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-3">over floor</span>}
+            {reading.kind === "unavailable" ? null : (
+              <span className="ml-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-3">
+                <Term lines={[`the dial is a pressure scale, ${DIAL_SCALE_LABEL} the floor`, "each half of the arc is a tenfold rise"]}>over floor</Term>
+              </span>
+            )}
           </div>
           <div className="num mt-1.5 text-xs text-ink-3">
             floor {floorGwei} gwei &middot; x <Figure ch={FIXED_WIDTH_CH.x}>{exponent.toFixed(4)}</Figure>
           </div>
-          <div className="mt-1 text-[10px] font-medium uppercase tracking-[0.08em] text-ink-3">Pressure scale &middot; {DIAL_SCALE_LABEL}</div>
         </div>
       </div>
     </div>
@@ -222,3 +278,22 @@ const BASE_FEE_NOTE = [
   "the price of one unit of gas right now, in gwei",
   "a gwei is a billionth of an ETH; every transaction pays this much per unit of gas it uses, plus whatever tip it bids on top",
 ] as const;
+
+/** The headline taken apart: the base fee in the ring's colour and the tip in its own, or why there is no tip. */
+function TipSplit({ baseFeeGwei, tip }: { baseFeeGwei: number; tip: GaugeTip }) {
+  if (tip.medianWei === null) return <div className="mt-2 text-xs text-ink-3" data-testid="fee-gauge-split">{tip.note}</div>;
+  return (
+    <dl className="num mx-auto mt-2 grid w-fit grid-cols-[auto_auto] items-center gap-x-3 gap-y-0.5 text-left text-xs" data-testid="fee-gauge-split">
+      <dt className="inline-flex items-center gap-1.5 text-ink-3">
+        <span className="inline-block h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
+        base fee
+      </dt>
+      <dd className="text-ink-2">{formatGweiFixed(baseFeeGwei)} gwei</dd>
+      <dt className="inline-flex items-center gap-1.5 text-ink-3">
+        <span className="inline-block h-2 w-2 rounded-full" style={{ background: TIP_COLOR }} aria-hidden="true" />
+        + median tip
+      </dt>
+      <dd className="text-ink-2">{formatTipPrice(tip.medianWei)}</dd>
+    </dl>
+  );
+}

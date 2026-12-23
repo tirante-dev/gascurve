@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { cloneElement, isValidElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { assignPlaces, createFrameStore, NO_PLACES, targetValues } from "@/lib/smoothing";
-import { CHART_VIEWS, DETAIL_FRAME_CLASS } from "@/lib/chartViews";
+import { chartBackHref, CHART_VIEWS, DETAIL_FRAME_CLASS } from "@/lib/chartViews";
 import type { BatchSeries, BlockPoint, LiveSnapshot, Network, Series } from "@/types";
 
 vi.mock("recharts", async (importOriginal) => {
@@ -203,10 +203,22 @@ describe("a chart on a page of its own", () => {
       else expect(screen.getByText("Times: Local")).toBeInTheDocument();
       expect(enlargedFrame(container)).not.toBeNull();
       // The way back is to the section the chart was lifted out of.
-      expect(screen.getByRole("link", { name: /Back to the dashboard/ })).toHaveAttribute("href", `/robinhood#${view.section}`);
+      expect(screen.getByRole("link", { name: /Back to the dashboard/ })).toHaveAttribute("href", chartBackHref("robinhood", view));
       unmount();
     }
     expect(DETAIL_FRAME_CLASS).toContain("62vh");
+  });
+
+  it("goes back at the range picked on the chart, and leaves a range the page already shows to the page", () => {
+    query = "range=7d";
+    const { unmount } = render(<ChartDetail network="robinhood" chart="fee-flows" />);
+    expect(screen.getByRole("link", { name: /Back to the dashboard/ })).toHaveAttribute("href", "/robinhood/fees?range=7d#fees");
+    unmount();
+    // Live on the page reads as 1h on a bucketed chart: going back keeps Live rather than pinning 1h.
+    query = "range=1h";
+    render(<ChartDetail network="robinhood" chart="fee-flows" />);
+    expect(screen.getByRole("link", { name: /Back to the dashboard/ })).toHaveAttribute("href", "/robinhood/fees#fees");
+    query = "";
   });
 
   it("marks the chart on screen in a tab row over all of them", () => {

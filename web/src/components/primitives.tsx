@@ -6,7 +6,8 @@ import type { LiveStatus } from "@/types";
 /** A titled section. The heading stands alone: sections carry no description line. */
 export function Section({ id, title, children, aside }: { id: string; title: string; children: ReactNode; aside?: ReactNode }) {
   return (
-    <section id={id} className="vw-rule py-8 first:border-t-0" aria-labelledby={`${id}-title`}>
+    // From tablet up the tab and range bar stick to the top: an anchor must land below them, not under.
+    <section id={id} className="vw-rule py-8 first:border-t-0 md:scroll-mt-28" aria-labelledby={`${id}-title`}>
       <header className="mb-5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
         <h2 id={`${id}-title`} className="vw-title max-w-[65ch] text-lg font-bold tracking-tight text-ink" style={{ textWrap: "balance" }}>
           {title}
@@ -47,6 +48,17 @@ export function Figure({ children, ch, className = "" }: { children: ReactNode; 
   return (
     <span className={`num inline-block text-left tabular-nums ${className}`} style={{ minWidth: `${ch}ch` }}>
       {children}
+    </span>
+  );
+}
+
+/** Holds the width of the longest text a slot can show, so swapping one for another never moves its neighbours.
+ * The reserve is a pseudo-element: it takes space but no part in the text a reader or a test sees. */
+export function Reserve({ widest, className = "", children }: { widest: string; className?: string; children: ReactNode }) {
+  // Top-aligned: emptied, a grid has no baseline, and one sat on the line's would make the line taller.
+  return (
+    <span className={`inline-grid align-top after:invisible after:content-[attr(data-reserve)] after:[grid-area:1/1] ${className}`} data-reserve={widest}>
+      <span className="[grid-area:1/1]">{children}</span>
     </span>
   );
 }
@@ -207,6 +219,8 @@ export const STATUS_COPY: Record<LiveStatus, { label: string; detail: string }> 
   polling: { label: "REST fallback", detail: "Browser transport: WebSocket unavailable, polling /live every 2 s while retrying" },
 };
 
+const WIDEST_STATUS_LABEL = Object.values(STATUS_COPY).reduce((a, b) => (b.label.length > a.length ? b.label : a), "");
+
 export function StatusPill({ status, announce = true }: { status: LiveStatus; announce?: boolean }) {
   const copy = STATUS_COPY[status];
   return (
@@ -217,7 +231,7 @@ export function StatusPill({ status, announce = true }: { status: LiveStatus; an
       aria-live={announce ? "polite" : undefined}
     >
       <span className="inline-block h-2 w-2 rounded-full bg-accent-2" aria-hidden="true" />
-      {copy.label}
+      <Reserve widest={WIDEST_STATUS_LABEL}>{copy.label}</Reserve>
     </span>
   );
 }

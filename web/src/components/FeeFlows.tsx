@@ -7,7 +7,7 @@ import type { EthUsd, LiveSnapshot, PricerModel, Series, SeriesCompleteness, Ser
 import { buildChartPoints, spanSeconds, sumKnownWeiEth, sumWeiEth, UNKNOWN_COLOR, UNSPLIT_FEES_LABEL, type ChartPoint } from "@/utils/chart";
 import { bucketSeconds, emptyRangeNote, gapModel, withGapBreaks, NO_GAPS, type GapModel } from "@/lib/gaps";
 import { completenessOf, isPartialRow, partialBands, partialKinds, partialRowNote, withFeeStack } from "@/lib/partial";
-import { formatDateTime, formatEth, formatInteger, formatPercent, formatSignificant, formatTick, shortAddress, usdMath } from "@/utils/format";
+import { formatDateTime, formatEth, formatInteger, formatPercent, formatSignificant, formatTick, freshUsdPrice, shortAddress, usdMath, weiToEthNumber, withUsd } from "@/utils/format";
 import { chartView } from "@/lib/chartViews";
 import { formatFloor } from "@/lib/feeChart";
 import { EnlargeLink } from "./ChartActions";
@@ -15,6 +15,7 @@ import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { GapBands, GapNote, PartialBands, PartialHatch, PartialNote } from "./ChartGaps";
 import { Card, ChartFrame, HatchPattern, HoverNote, Label, Legend, Stat, TIME_AXIS_RIGHT, type ChartHeight, type NoteAlign } from "./primitives";
 import { TimeZoomSurface, useTimeZoomChart } from "./TimeZoom";
+import { Usd } from "./Usd";
 
 const FLOOR_FILL = "var(--seq-2)";
 const SURPLUS_FILL = "var(--seq-8)";
@@ -31,9 +32,9 @@ function formatPart(eth: number | null): string {
   return eth === null ? "n/a" : formatSignificant(eth, 4);
 }
 
-/** A nullable ETH field of a chart row: never coerced to zero. */
-function ethCell(value: unknown): string {
-  return typeof value === "number" ? `${formatSignificant(value, 4)} ETH` : "n/a";
+/** A nullable ETH field of a chart row: never coerced to zero. `price` is dollars per ETH, or null for ETH alone. */
+function ethCell(value: unknown, price: number | null): string {
+  return typeof value === "number" ? withUsd(`${formatSignificant(value, 4)} ETH`, value, price) : "n/a";
 }
 
 /** "3 buckets have fees without a recorded destination", singular when it is one. */
@@ -41,7 +42,7 @@ export function unsplitNote(count: number): string {
   return `${formatInteger(count)} ${count === 1 ? "bucket has" : "buckets have"} fees without a recorded destination`;
 }
 
-function AccountRow({ name, role, address, balance, explorerUrl }: { name: string; role: string; address: string; balance: string; explorerUrl?: string }) {
+function AccountRow({ name, role, address, balance, explorerUrl, ethUsd, nowMs }: { name: string; role: string; address: string; balance: string; explorerUrl?: string; ethUsd: EthUsd | null | undefined; nowMs: number }) {
   const href = explorerUrl ? `${explorerUrl.replace(/\/+$/, "")}/address/${address}` : undefined;
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-hairline py-2 first:border-t-0">
@@ -56,7 +57,12 @@ function AccountRow({ name, role, address, balance, explorerUrl }: { name: strin
           <span className="num text-xs text-ink-3">{shortAddress(address)}</span>
         )}
       </div>
-      <div className="num text-base text-ink">{formatEth(balance)}</div>
+      <div className="text-right">
+        <div className="num text-base text-ink">{formatEth(balance)}</div>
+        <div className="text-xs text-ink-3">
+          <Usd eth={weiToEthNumber(balance)} ethUsd={ethUsd} nowMs={nowMs} formatEth={() => formatEth(balance, { unit: false })} align="end" />
+        </div>
+      </div>
     </div>
   );
 }
@@ -170,16 +176,16 @@ function usdLine(eth: number, ethUsd: EthUsd | null | undefined, nowMs: number, 
 export const FEE_CHART_HEIGHT = 160;
 
 /** What a hovered bucket says: the fees in it, where they went, and the floor that split them. */
-export function feeFlowRows(unsplit: boolean): TooltipRow[] {
+export function feeFlowRows(unsplit: boolean, price: number | null = null): TooltipRow[] {
   return [
-    { label: "fees in bucket", value: (r) => `${formatSignificant(Number(r.feesEth), 4)} ETH`, when: (r) => !isPartialRow(r) },
+    { label: "fees in bucket", value: (r) => ethCell(Number(r.feesEth), price), when: (r) => !isPartialRow(r) },
     // A bucket the collector has not finished holds what it has collected so
     // far, which is a different fact from what the bucket will hold.
-    { label: "fees so far", value: (r) => `${formatSignificant(Number(r.feesEth), 4)} ETH`, when: isPartialRow },
-    { label: "floor to infra", color: FLOOR_FILL, kind: "rect", value: (r) => ethCell(r.floorFeesEth), when: (r) => typeof r.floorFeesEth === "number" },
-    { label: "congestion to network", color: SURPLUS_FILL, kind: "rect", value: (r) => ethCell(r.surplusFeesEth), when: (r) => typeof r.surplusFeesEth === "number" },
-    { label: "poster fee to L1 pricer", color: POSTER_FILL, kind: "rect", value: (r) => ethCell(r.posterFeesEth), when: (r) => typeof r.posterFeesEth === "number" },
-    ...(unsplit ? [{ label: UNSPLIT_FEES_LABEL, color: UNKNOWN_COLOR, kind: "hatch" as const, value: (r: Record<string, unknown>) => ethCell(r.unsplitFeesEth), when: (r: Record<string, unknown>) => r.unsplitFeesEth !== null }] : []),
+    { label: "fees so far", value: (r) => ethCell(Number(r.feesEth), price), when: isPartialRow },
+    { label: "floor to infra", color: FLOOR_FILL, kind: "rect", value: (r) => ethCell(r.floorFeesEth, price), when: (r) => typeof r.floorFeesEth === "number" },
+    { label: "congestion to network", color: SURPLUS_FILL, kind: "rect", value: (r) => ethCell(r.surplusFeesEth, price), when: (r) => typeof r.surplusFeesEth === "number" },
+    { label: "poster fee to L1 pricer", color: POSTER_FILL, kind: "rect", value: (r) => ethCell(r.posterFeesEth, price), when: (r) => typeof r.posterFeesEth === "number" },
+    ...(unsplit ? [{ label: UNSPLIT_FEES_LABEL, color: UNKNOWN_COLOR, kind: "hatch" as const, value: (r: Record<string, unknown>) => ethCell(r.unsplitFeesEth, price), when: (r: Record<string, unknown>) => r.unsplitFeesEth !== null }] : []),
     { label: "floor in force", value: (r) => (typeof r.floor === "number" ? `${formatFloor(r.floor)} gwei` : "n/a") },
   ];
 }
@@ -188,7 +194,7 @@ export function feeFlowRows(unsplit: boolean): TooltipRow[] {
  * Fees per bucket in ETH, stacked by destination. Buckets whose split
  * is unavailable are hatched rather than assigned to a destination.
  */
-export const FeeFlowChart = memo(function FeeFlowChart({ points, gaps = NO_GAPS, height = FEE_CHART_HEIGHT }: { points: ChartPoint[]; gaps?: GapModel; height?: ChartHeight }) {
+export const FeeFlowChart = memo(function FeeFlowChart({ points, gaps = NO_GAPS, height = FEE_CHART_HEIGHT, price = null }: { points: ChartPoint[]; gaps?: GapModel; height?: ChartHeight; /** Dollars per ETH for the tooltip, or null for ETH alone. */ price?: number | null }) {
   const zoom = useTimeZoomChart();
   // Recharts recomputes every selector and regenerates every stacked path when
   // the `data` identity changes, so the rows are derived once per series and
@@ -224,7 +230,7 @@ export const FeeFlowChart = memo(function FeeFlowChart({ points, gaps = NO_GAPS,
             <PartialBands bands={bands} />
             <XAxis dataKey="t" type="number" domain={zoom?.domain ?? [window.from, window.to]} allowDataOverflow tickFormatter={(t: number) => formatTick(t, zoom?.span ?? span)} tickLine={false} axisLine={false} minTickGap={48} />
             <YAxis tickFormatter={(v: number) => formatSignificant(v, 2)} tickLine={false} axisLine={false} width={48} />
-            <Tooltip isAnimationActive={false} content={(props) => <ChartTooltip {...props} title={(t) => formatDateTime(t)} rows={feeFlowRows(unsplit)} note={(r) => partialRowNote(r, true)} />} />
+            <Tooltip isAnimationActive={false} content={(props) => <ChartTooltip {...props} title={(t) => formatDateTime(t)} rows={feeFlowRows(unsplit, price)} note={(r) => partialRowNote(r, true)} />} />
             <Area type="monotone" dataKey="stackFloorEth" stackId="fees" connectNulls={false} stroke={FLOOR_FILL} strokeWidth={1} fill={FLOOR_FILL} fillOpacity={0.6} isAnimationActive={false} activeDot={false} />
             <Area type="monotone" dataKey="stackSurplusEth" stackId="fees" connectNulls={false} stroke={SURPLUS_FILL} strokeWidth={1} fill={SURPLUS_FILL} fillOpacity={0.5} isAnimationActive={false} activeDot={false} />
             <Area type="monotone" dataKey="stackPosterEth" stackId="fees" connectNulls={false} stroke={POSTER_FILL} strokeWidth={1} fill={POSTER_FILL} fillOpacity={0.55} isAnimationActive={false} activeDot={false} />
@@ -263,6 +269,7 @@ export function FeeFlows({ network, range, snapshot, series, explorerUrl, model 
   const gaps = useMemo(() => (series ? gapModel(series, points) : NO_GAPS), [series, points]);
   // The same rule the live tiles follow: no quote, or one older than ten minutes, and the totals stay in ETH alone.
   const ethUsd = snapshot?.ethUsd;
+  const price = freshUsdPrice(ethUsd, clock);
   const totals = useMemo(() => (series ? feeTotals(series) : null), [series]);
   const [tableOpen, setTableOpen] = useState(false);
   const accounts = snapshot?.accounts;
@@ -279,9 +286,9 @@ export function FeeFlows({ network, range, snapshot, series, explorerUrl, model 
         <Label>Fee accounts (sampled balances)</Label>
         {accounts ? (
           <div className="mt-2">
-            <AccountRow name="Infra fee account" role="receives the compute-gas floor" address={accounts.infra.address} balance={accounts.infra.balance} explorerUrl={explorerUrl} />
-            <AccountRow name="Network fee account" role="receives compute-gas congestion fees" address={accounts.network.address} balance={accounts.network.balance} explorerUrl={explorerUrl} />
-            <AccountRow name="L1 reward recipient" role={snapshot?.l1 ? `${formatInteger(snapshot.l1.rewardRate)} wei per L1 unit, paid from the L1 pricer pool` : "paid downstream from the L1 pricer pool"} address={accounts.l1Reward.address} balance={accounts.l1Reward.balance} explorerUrl={explorerUrl} />
+            <AccountRow name="Infra fee account" role="receives the compute-gas floor" address={accounts.infra.address} balance={accounts.infra.balance} explorerUrl={explorerUrl} ethUsd={ethUsd} nowMs={clock} />
+            <AccountRow name="Network fee account" role="receives compute-gas congestion fees" address={accounts.network.address} balance={accounts.network.balance} explorerUrl={explorerUrl} ethUsd={ethUsd} nowMs={clock} />
+            <AccountRow name="L1 reward recipient" role={snapshot?.l1 ? `${formatInteger(snapshot.l1.rewardRate)} wei per L1 unit, paid from the L1 pricer pool` : "paid downstream from the L1 pricer pool"} address={accounts.l1Reward.address} balance={accounts.l1Reward.balance} explorerUrl={explorerUrl} ethUsd={ethUsd} nowMs={clock} />
           </div>
         ) : (
           <p className="mt-2 text-sm text-ink-2">Balances are sampled once a minute; none yet.</p>
@@ -323,7 +330,7 @@ export function FeeFlows({ network, range, snapshot, series, explorerUrl, model 
           </div>
           {points.length > 0 ? (
             <>
-              <FeeFlowChart points={points} gaps={gaps} />
+              <FeeFlowChart points={points} gaps={gaps} price={price} />
               <details className="mt-2 text-xs text-ink-2" onToggle={(e) => setTableOpen((e.currentTarget as HTMLDetailsElement).open)}>
                 <summary className="cursor-pointer select-none">Data table ({formatInteger(points.length)} buckets)</summary>
                 {tableOpen ? (

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,10 +135,15 @@ func TestActivitySeriesRanges(t *testing.T) {
 	if out, resp := activitySeries(t, s, "?range=1h"); resp.StatusCode != 200 || resp.Header.Get("Cache-Control") != cacheHour || out.Step != 60 {
 		t.Fatalf("hour range: %d %+v", resp.StatusCode, out)
 	}
-	if _, resp := activitySeries(t, s, "?range=all"); resp.StatusCode != 400 {
-		t.Fatalf("unknown range: %d", resp.StatusCode)
+	for _, rng := range []string{"7d", "30d", "90d", "all"} {
+		if out, resp := activitySeries(t, s, "?range="+rng); resp.StatusCode != 200 || resp.Header.Get("Cache-Control") != cacheHistory || out.Range != rng || out.Resolution != db.Resolution1h {
+			t.Fatalf("%s range: %d %+v", rng, resp.StatusCode, out)
+		}
 	}
 	ts := newServer(t, s)
+	if resp, body := get(t, ts, "/api/v1/networks/pga/activity?range=2y"); resp.StatusCode != 400 || !strings.Contains(string(body), "1h, 24h, 7d, 30d, 90d, all") {
+		t.Fatalf("unknown range: %d %s", resp.StatusCode, body)
+	}
 	if resp, _ := get(t, ts, "/api/v1/networks/nope/activity"); resp.StatusCode != 404 {
 		t.Fatalf("unknown network: %d", resp.StatusCode)
 	}
@@ -162,6 +168,84 @@ func TestActivitySeriesReportsStoreFailures(t *testing.T) {
 	}
 	if _, resp := activitySeries(t, s, "?range=7d"); resp.StatusCode != 500 {
 		t.Fatalf("a corrupt checkpoint: %d", resp.StatusCode)
+	}
+}
+
+func withFastFeed(t *testing.T, s *dbtest.MemStore, sales ...time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	if err := s.SetState(ctx, historyChain, db.StateLiveActivity, `{"activity":null,"fastFeed":{"token":"USDG","decimals":6,"totals":{"tickets":1}}}`); err != nil {
+		t.Fatal(err)
+	}
+	for i, ts := range sales {
+		if err := s.InsertTicketPurchases(ctx, []db.TicketPurchase{
+			{ChainID: historyChain, BlockNumber: uint64(i + 1), TS: ts, Buyer: "0xa", Price: db.NewWei(big.NewInt(17)), Tickets: 1},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestActivitySeriesAllStartsAtTheFirstBucket(t *testing.T) {
+	s := historyStore(t)
+	day := now.Truncate(24 * time.Hour)
+	foldActivityBucket(t, s, day.Add(-48*time.Hour+3*time.Hour), 10, tipped(1, 1))
+	foldActivityBucket(t, s, day.Add(-48*time.Hour+5*time.Hour), 10, tipped(1, 1))
+	foldActivityBucket(t, s, day.Add(-24*time.Hour), 10, tipped(2, 2))
+	withFastFeed(t, s, day.Add(-48*time.Hour+4*time.Hour), now.Add(-time.Hour))
+	out, resp := activitySeries(t, s, "?range=all")
+	if resp.StatusCode != 200 || out.Range != "all" || out.Step != 86400 {
+		t.Fatalf("all: %d %+v", resp.StatusCode, out)
+	}
+	if out.Start != day.Add(-48*time.Hour).Unix() || out.End != now.Unix()+1 {
+		t.Fatalf("all window %d..%d", out.Start, out.End)
+	}
+	if len(out.Points) != 2 || out.Points[0].T != out.Start || out.Points[0].Blocks != 20 || out.Points[1].Blocks != 10 || out.Blocks != 30 {
+		t.Fatalf("all points %+v", out.Points)
+	}
+	if out.FastFeed == nil || len(out.FastFeed.Points) != 2 || out.FastFeed.Points[0].T != out.Start || out.FastFeed.Points[1].T != day.Unix() {
+		t.Fatalf("all fast feed %+v", out.FastFeed)
+	}
+}
+
+func TestActivitySeriesAllWidensALongSpanToWeeks(t *testing.T) {
+	s := historyStore(t)
+	first := now.Add(-(maxActivitySteps + 1) * 24 * time.Hour).Truncate(time.Hour)
+	foldActivityBucket(t, s, first, 10, tipped(1, 1))
+	foldActivityBucket(t, s, now.Truncate(time.Hour), 10, tipped(1, 1))
+	withFastFeed(t, s, now.Add(-time.Minute))
+	out, _ := activitySeries(t, s, "?range=all")
+	const week = int64(7 * 24 * 3600)
+	if out.Step != week || out.Start%week != 0 || out.Start > first.Unix() || first.Unix()-out.Start >= week {
+		t.Fatalf("a long span: step %d from %d, first bucket %d", out.Step, out.Start, first.Unix())
+	}
+	thisWeek := now.Unix() / week * week
+	if len(out.Points) != 2 || out.Points[1].T != thisWeek || out.FastFeed == nil || len(out.FastFeed.Points) != 1 || out.FastFeed.Points[0].T != thisWeek {
+		t.Fatalf("activity and sales disagree on the week: %+v %+v", out.Points, out.FastFeed)
+	}
+}
+
+func TestActivitySeriesAllBeforeAnyBucket(t *testing.T) {
+	s := historyStore(t)
+	foldActivityBucket(t, s, now.Add(-time.Hour), 0, db.Activity{})
+	out, resp := activitySeries(t, s, "?range=all")
+	if resp.StatusCode != 200 || out.Start != now.Unix()+1 || out.End != out.Start || out.Step != 86400 || len(out.Points) != 0 {
+		t.Fatalf("nothing indexed: %d %+v", resp.StatusCode, out)
+	}
+	s.SetFailure("FirstBucket", true)
+	if _, resp := activitySeries(t, s, "?range=all"); resp.StatusCode != 500 {
+		t.Fatalf("a failed first bucket: %d", resp.StatusCode)
+	}
+}
+
+func TestEpochFloorAlignsToTheUnixEpoch(t *testing.T) {
+	week := 7 * 24 * time.Hour
+	thursday := time.Date(2026, 9, 3, 0, 0, 0, 0, time.UTC)
+	if got := epochFloor(thursday.Add(5*24*time.Hour+time.Hour), week); !got.Equal(thursday) {
+		t.Fatalf("week floor %v", got)
+	}
+	if got := epochFloor(time.Unix(-1, 0), time.Hour); got.Unix() != -3600 {
+		t.Fatalf("before the epoch %v", got)
 	}
 }
 
@@ -190,5 +274,48 @@ func TestActivitySeriesEndsOnAWholeSecond(t *testing.T) {
 	}
 	if out.End != at.Unix()+1 || out.Start != at.Add(-time.Hour).Truncate(time.Minute).Unix() {
 		t.Fatalf("window %d..%d", out.Start, out.End)
+	}
+}
+
+// spanStore records the span of every ActivityBuckets read.
+type spanStore struct {
+	*dbtest.MemStore
+	spans []time.Duration
+}
+
+func (s *spanStore) ActivityBuckets(ctx context.Context, chainID uint64, resolution string, from, to time.Time) ([]db.ActivityBucket, error) {
+	s.spans = append(s.spans, to.Sub(from))
+	return s.MemStore.ActivityBuckets(ctx, chainID, resolution, from, to)
+}
+
+func TestActivitySeriesReadsALongSpanInBoundedParts(t *testing.T) {
+	s := &spanStore{MemStore: historyStore(t)}
+	first := now.Add(-400 * 24 * time.Hour).Truncate(time.Hour)
+	foldActivityBucket(t, s.MemStore, first, 10, tipped(1, 1))
+	foldActivityBucket(t, s.MemStore, now.Add(-200*24*time.Hour).Truncate(time.Hour), 10, tipped(1, 2))
+	foldActivityBucket(t, s.MemStore, now.Truncate(time.Hour), 10, tipped(2, 3))
+	out, err := buildActivitySeries(context.Background(), s, historyChain, activityRanges[rangeAll], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.spans) < 2 {
+		t.Fatalf("400 days in one read: %v", s.spans)
+	}
+	for _, span := range s.spans {
+		if span > maxActivitySteps*time.Hour || span%(24*time.Hour) != 0 && span != s.spans[len(s.spans)-1] {
+			t.Fatalf("a read of %v: past the bound or splitting a step", span)
+		}
+	}
+	if len(out.Points) != 3 || out.Blocks != 30 || out.KnownBlocks != 30 || out.Total == nil || out.Total.Txs != 4 {
+		t.Fatalf("parts lost a step: %+v", out)
+	}
+}
+
+func TestActivitySeriesAllAheadOfTheClockIsEmpty(t *testing.T) {
+	s := historyStore(t)
+	foldActivityBucket(t, s, now.Add(2*time.Hour).Truncate(time.Hour), 10, tipped(1, 1))
+	out, resp := activitySeries(t, s, "?range=all")
+	if resp.StatusCode != 200 || out.Start != out.End || len(out.Points) != 0 {
+		t.Fatalf("a bucket ahead of the clock: %d %+v", resp.StatusCode, out)
 	}
 }

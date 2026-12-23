@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CHART_VIEWS } from "@/lib/chartViews";
+import { pageHref, PAGES } from "@/lib/pages";
 import { PRIMARY_NETWORK, SITE_NETWORKS, SITE_URL } from "@/lib/seo";
 import manifest from "./manifest";
 import robots from "./robots";
@@ -21,11 +22,11 @@ describe("sitemap.xml", () => {
   it("lists the index, and every page of every network", () => {
     expect(urls).toContain(`${SITE_URL}/`);
     for (const network of SITE_NETWORKS) {
-      expect(urls).toContain(`${SITE_URL}/${network.name}`);
+      for (const page of PAGES) expect(urls).toContain(`${SITE_URL}${pageHref(network.name, page.id)}`);
       expect(urls).toContain(`${SITE_URL}/${network.name}/how-it-works`);
       for (const view of CHART_VIEWS) expect(urls).toContain(`${SITE_URL}/${network.name}/charts/${view.id}`);
     }
-    expect(urls).toHaveLength(1 + SITE_NETWORKS.length * (2 + CHART_VIEWS.length));
+    expect(urls).toHaveLength(1 + SITE_NETWORKS.length * (PAGES.length + 1 + CHART_VIEWS.length));
   });
 
   it("has no duplicates and every URL is absolute", () => {

@@ -205,13 +205,13 @@ describe("the hero range", () => {
   });
 
   it("offers the live view first and then every range the api serves", () => {
-    expect(HERO_RANGES).toEqual(["live", "1h", "24h", "30d", "all"]);
-    expect(HERO_RANGES.map((r) => HERO_RANGE_LABELS[r])).toEqual(["Live", "1h", "24h", "30d", "All indexed"]);
+    expect(HERO_RANGES).toEqual(["live", "1h", "24h", "7d", "30d", "90d", "all"]);
+    expect(HERO_RANGES.map((r) => HERO_RANGE_LABELS[r])).toEqual(["Live", "1h", "24h", "7d", "30d", "90d", "All"]);
   });
 
   it("recognises the live view and the api's ranges, and nothing else", () => {
     for (const range of HERO_RANGES) expect(isHeroRange(range)).toBe(true);
-    expect(isHeroRange("7d")).toBe(false);
+    expect(isHeroRange("2h")).toBe(false);
     expect(isHeroRange("")).toBe(false);
   });
 

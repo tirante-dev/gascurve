@@ -3,19 +3,23 @@
 import { memo, useMemo } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useTicker } from "@/hooks/useTicker";
-import { formatTipPrice, formatTokenAmount, hourLabel, roundCountdown, shareOf, TIP_BAR_S, TIP_WINDOW_S, tipBars, tipOverBase, type TipBar } from "@/lib/pga";
+import { formatTipPrice, formatTokenAmount, roundCountdown, shareOf, TIP_BAR_S, TIP_WINDOW_S, tipBars, tipOverBase, tokenAmountNumber, type TipBar } from "@/lib/pga";
 import type { ActivityWindow, BlockPoint, ContractActivity, EthUsd, FastFeed, LiveSnapshot } from "@/types";
-import { formatEth, formatInteger, formatSignificant, shortAddress, usdMath, weiToEthNumber } from "@/utils/format";
+import { formatEth, formatInteger, formatSignificant, formatUsd, freshUsdPrice, isEthPriced, shortAddress, weiToEthNumber, withUsd } from "@/utils/format";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
-import { Card, ChartFrame, HoverNote, Label, Section, Stat, Term, TIME_AXIS_RIGHT } from "./primitives";
+import { Card, ChartFrame, Label, Section, Stat, Term, TIME_AXIS_RIGHT, type NoteAlign } from "./primitives";
+import { Usd } from "./Usd";
 
 const TIP_COLOR = "var(--series-1)";
 
-const TIP_ROWS: TooltipRow[] = [
-  { label: "µETH of tips", color: TIP_COLOR, kind: "rect", value: (r) => formatSignificant(Number(r.tips), 3) },
+/** `price` is dollars per ETH, or null to leave the tips in µETH alone. */
+function tipTooltip(price: number | null): TooltipRow[] {
+  return [
+    { label: "µETH of tips", color: TIP_COLOR, kind: "rect", value: (r) => withUsd(formatSignificant(Number(r.tips), 3), Number(r.tips) / 1e6, price) },
   { label: "highest tip", value: (r) => formatTipPrice(String(r.max)) },
-  { label: "transactions tipped", value: (r) => `${formatInteger(Number(r.tipped))} of ${formatInteger(Number(r.txs))}` },
-];
+    { label: "transactions tipped", value: (r) => `${formatInteger(Number(r.tipped))} of ${formatInteger(Number(r.txs))}` },
+  ];
+}
 
 const barTitle = (x: number) => (x === 0 ? "now" : `${-x} s ago`);
 
@@ -29,11 +33,15 @@ const LADDER = [
   { key: "max", label: "highest" },
 ] as const;
 
-function BidLadder({ minute, baseFee }: { minute: ActivityWindow | null; baseFee: string }) {
+/**
+ * The tip it took to outbid each share of tipping transactions over a window: the last 60 s live, or the
+ * page's range. `baseFee` is the base fee now, so a ladder over a long range reads against today's price.
+ */
+export function BidLadder({ minute, baseFee, window = "last 60 s" }: { minute: ActivityWindow | null; baseFee: string | null; window?: string }) {
   return (
     <Card>
       <Label>
-        <Term lines={["the tip you need to bid more than this share of tipping transactions", "tips are per unit of gas, on top of the base fee, from blocks of the last 60 s"]}>What to bid, last 60 s</Term>
+        <Term lines={["the tip you need to bid more than this share of tipping transactions", `tips are per unit of gas, on top of the base fee, from blocks of the ${window}`]}>{`What to bid, ${window}`}</Term>
       </Label>
       {minute?.tipPrice ? (
         <table className="mt-3 w-full text-sm">
@@ -41,7 +49,7 @@ function BidLadder({ minute, baseFee }: { minute: ActivityWindow | null; baseFee
             <tr>
               <th className="pb-1 font-normal">Outbids</th>
               <th className="pb-1 text-right font-normal">Tip</th>
-              <th className="pb-1 text-right font-normal">Over base fee</th>
+              {baseFee === null ? null : <th className="pb-1 text-right font-normal">Over base fee now</th>}
             </tr>
           </thead>
           <tbody>
@@ -49,20 +57,21 @@ function BidLadder({ minute, baseFee }: { minute: ActivityWindow | null; baseFee
               <tr key={key} className="border-t border-hairline">
                 <td className="py-1 text-ink-2">{label}</td>
                 <td className="num py-1 text-right text-ink">{formatTipPrice(minute.tipPrice![key])}</td>
-                <td className="num py-1 text-right text-ink-2">{tipOverBase(minute.tipPrice![key], baseFee)}</td>
+                {baseFee === null ? null : <td className="num py-1 text-right text-ink-2">{tipOverBase(minute.tipPrice![key], baseFee)}</td>}
               </tr>
             ))}
           </tbody>
         </table>
       ) : (
-        <p className="mt-3 text-sm text-ink-2">{minute ? "Nobody tipped in the last 60 s. The base fee alone gets a transaction in." : "Collecting the first minute."}</p>
+        <p className="mt-3 text-sm text-ink-2">{minute ? `Nobody tipped in the ${window}. The base fee alone gets a transaction in.` : "Collecting the first minute."}</p>
       )}
     </Card>
   );
 }
 
-const TipChart = memo(function TipChart({ bars }: { bars: TipBar[] }) {
+const TipChart = memo(function TipChart({ bars, price }: { bars: TipBar[]; price: number | null }) {
   const total = bars.reduce((sum, b) => sum + b.tips, 0);
+  const rows = useMemo(() => tipTooltip(price), [price]);
   return (
     <ChartFrame height={200} minWidth={320} label={`Tips paid over the last ${TIP_WINDOW_S} seconds, ${formatSignificant(total, 3)} millionths of an ETH in all`}>
       <ResponsiveContainer width="100%" height="100%">
@@ -70,7 +79,7 @@ const TipChart = memo(function TipChart({ bars }: { bars: TipBar[] }) {
           <CartesianGrid vertical={false} />
           <XAxis dataKey="x" tickFormatter={(x: number) => (x === 0 ? "now" : `${x} s`)} ticks={[-90, -60, -30, 0]} interval={0} tickLine axisLine={false} height={18} />
           <YAxis tickFormatter={(v: number) => (v >= 1000 ? `${formatSignificant(v / 1000, 3)}k` : formatSignificant(v, 3))} tickLine={false} axisLine={false} width={44} />
-          <Tooltip isAnimationActive={false} cursor={{ fillOpacity: 0.12 }} content={(props) => <ChartTooltip {...props} title={barTitle} rows={TIP_ROWS} />} />
+          <Tooltip isAnimationActive={false} cursor={{ fillOpacity: 0.12 }} content={(props) => <ChartTooltip {...props} title={barTitle} rows={rows} />} />
           <Bar dataKey="tips" fill={TIP_COLOR} radius={[3, 3, 0, 0]} isAnimationActive={false} />
         </BarChart>
       </ResponsiveContainer>
@@ -78,19 +87,8 @@ const TipChart = memo(function TipChart({ bars }: { bars: TipBar[] }) {
   );
 });
 
-export function Usd({ wei, ethUsd, nowMs }: { wei: string; ethUsd: EthUsd | null; nowMs: number }) {
-  const math = usdMath(weiToEthNumber(wei), ethUsd, nowMs);
-  if (!math) return null;
-  return (
-    <HoverNote flow="inline" lines={[math.line, math.provenance]} description={math.description}>
-      {math.prefix}
-      {math.usd}
-    </HoverNote>
-  );
-}
-
-/** The leaders by tips over a window, each as a share of what the whole window paid. */
-export function TopContracts({ contracts, total, explorerUrl }: { contracts: ContractActivity[]; total: ActivityWindow; explorerUrl?: string }) {
+/** The leaders by tips over a window, each as a share of what the whole window paid. `price` adds a dollar column. */
+export function TopContracts({ contracts, total, explorerUrl, price = null }: { contracts: ContractActivity[]; total: ActivityWindow; explorerUrl?: string; price?: number | null }) {
   if (contracts.length === 0) return null;
   return (
     <table className="mt-4 w-full text-xs sm:text-sm">
@@ -100,6 +98,7 @@ export function TopContracts({ contracts, total, explorerUrl }: { contracts: Con
           <th className="pb-1 font-normal">Contract called</th>
           <th className="pb-1 pl-3 text-right font-normal">Tipped</th>
           <th className="pb-1 pl-3 text-right font-normal">Tips, ETH</th>
+          {price === null ? null : <th className="pb-1 pl-3 text-right font-normal">Tips, USD</th>}
           <th className="pb-1 pl-3 text-right font-normal">Share</th>
         </tr>
       </thead>
@@ -121,6 +120,7 @@ export function TopContracts({ contracts, total, explorerUrl }: { contracts: Con
               {formatInteger(c.tipped)} of {formatInteger(c.txs)}
             </td>
             <td className="num py-1 pl-3 text-right text-ink">{formatEth(c.tipsWei, { unit: false })}</td>
+            {price === null ? null : <td className="num py-1 pl-3 text-right text-ink-2">{formatUsd(weiToEthNumber(c.tipsWei) * price)}</td>}
             <td className="num py-1 pl-3 text-right text-ink-2">{shareOf(c.tipsWei, total.tipsWei)}</td>
           </tr>
         ))}
@@ -129,9 +129,24 @@ export function TopContracts({ contracts, total, explorerUrl }: { contracts: Con
   );
 }
 
-/** The sequencer feed's ticket round. Its own component, because the countdown ticks every second. */
-export function FastFeedCard({ feed, explorerUrl }: { feed: FastFeed; explorerUrl?: string }) {
+/** Ticket sales over the page's range: what the card quotes in place of the fixed 24 h, labelled with the range the figures are for. */
+export type FeedRangeTotals = { phrase: string; revenue: string; tickets: number };
+
+/**
+ * The sequencer feed's ticket round. Its own component, because the countdown ticks every second. With
+ * `inRange` the revenue follows the page's range; without it, an api with no ticket history, the last 24 h.
+ */
+export function FastFeedCard({ feed, explorerUrl, inRange, quote }: { feed: FastFeed; explorerUrl?: string; inRange?: FeedRangeTotals | null; quote?: { ethUsd: EthUsd | null; nowMs: number } }) {
   const left = roundCountdown(feed.roundEndAt, useTicker(1000));
+  // Panel edges by grid column: two columns, then three from sm, so a note opens into the card.
+  const usd = (raw: string, align: NoteAlign, alignSm: NoteAlign) =>
+    quote && isEthPriced(feed.token) ? <Usd eth={tokenAmountNumber(raw, feed.decimals)} ethUsd={quote.ethUsd} nowMs={quote.nowMs} formatEth={(v) => formatSignificant(v, 4)} unit={feed.token} align={align} alignSm={alignSm} /> : null;
+  const withTickets = (raw: string, tickets: number, align: NoteAlign, alignSm: NoteAlign) => (
+    <>
+      {usd(raw, align, alignSm)}
+      {formatInteger(tickets)} tickets
+    </>
+  );
   return (
     <Card>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -141,12 +156,16 @@ export function FastFeedCard({ feed, explorerUrl }: { feed: FastFeed; explorerUr
         <span className="num text-xs text-ink-2">{left === null ? "round over, reading the next" : `round ${formatInteger(feed.round)} ends in ${left}`}</span>
       </div>
       <div className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-        <Stat label="Ticket price" size="sm" value={formatTokenAmount(feed.price, feed.decimals)} unit={feed.token} />
+        <Stat label="Ticket price" size="sm" value={formatTokenAmount(feed.price, feed.decimals)} unit={feed.token} hint={usd(feed.price, "start", "start")} />
         <Stat label="Sold this round" size="sm" value={formatInteger(feed.roundSold)} hint={`target ${formatInteger(feed.roundTarget)}, at most ${formatInteger(feed.roundMax)}`} />
         {feed.totals ? (
           <>
-            <Stat label="Revenue, last 24 h" size="sm" value={formatTokenAmount(feed.totals.dayRevenue, feed.decimals)} unit={feed.token} />
-            <Stat label="Revenue, all time" size="sm" value={formatTokenAmount(feed.totals.revenue, feed.decimals)} unit={feed.token} hint={`${formatInteger(feed.totals.tickets)} tickets`} />
+            {inRange ? (
+              <Stat label={`Revenue, ${inRange.phrase}`} size="sm" value={formatTokenAmount(inRange.revenue, feed.decimals)} unit={feed.token} hint={withTickets(inRange.revenue, inRange.tickets, "start", "end")} />
+            ) : (
+              <Stat label="Revenue, last 24 h" size="sm" value={formatTokenAmount(feed.totals.dayRevenue, feed.decimals)} unit={feed.token} hint={usd(feed.totals.dayRevenue, "start", "end")} />
+            )}
+            <Stat label="Revenue, all time" size="sm" value={formatTokenAmount(feed.totals.revenue, feed.decimals)} unit={feed.token} hint={withTickets(feed.totals.revenue, feed.totals.tickets, "end", "start")} />
             <Stat label="Buyers, all time" size="sm" value={formatInteger(feed.totals.buyers)} />
           </>
         ) : null}
@@ -162,14 +181,16 @@ export function FastFeedCard({ feed, explorerUrl }: { feed: FastFeed; explorerUr
 
 /**
  * The priority gas auction as it happens. Every figure comes from the live snapshot and the block ring, so
- * it moves with the feed. Draws nothing for an api that does not serve activity yet.
+ * it moves with the feed. The hour behind it is the history section's, at the page's range, so it is not
+ * repeated here. Draws nothing for an api that does not serve activity yet.
  */
-export function PriorityFees({ snapshot, blocks, explorerUrl }: { snapshot: LiveSnapshot | null; blocks: BlockPoint[]; explorerUrl?: string }) {
+export function PriorityFees({ snapshot, blocks }: { snapshot: LiveSnapshot | null; blocks: BlockPoint[] }) {
   const bars = useMemo(() => tipBars(blocks), [blocks]);
   const activity = snapshot?.activity;
   if (!snapshot || !activity) return null;
-  const { minute, hour } = activity;
+  const { minute } = activity;
   const nowMs = Date.parse(snapshot.sampledAt);
+  const price = freshUsdPrice(snapshot.ethUsd, nowMs);
   const off = activity.collectTips === false;
   return (
     <Section id="tips" title="Priority fees, live">
@@ -181,37 +202,14 @@ export function PriorityFees({ snapshot, blocks, explorerUrl }: { snapshot: Live
           <Card>
             <div className="mb-3 grid grid-cols-2 gap-4 sm:grid-cols-3">
               <Stat label="Tipping, last 60 s" size="sm" value={minute ? shareOf(minute.tipped, minute.txs) : "n/a"} hint={minute ? `${formatInteger(minute.tipped)} of ${formatInteger(minute.txs)} transactions` : undefined} />
-              <Stat label="Tips, last 60 s" size="sm" value={minute ? formatEth(minute.tipsWei, { unit: false }) : "n/a"} unit={minute ? "ETH" : undefined} hint={minute ? <Usd wei={minute.tipsWei} ethUsd={snapshot.ethUsd} nowMs={nowMs} /> : undefined} />
+              <Stat label="Tips, last 60 s" size="sm" value={minute ? formatEth(minute.tipsWei, { unit: false }) : "n/a"} unit={minute ? "ETH" : undefined} hint={minute ? <Usd eth={weiToEthNumber(minute.tipsWei)} ethUsd={snapshot.ethUsd} nowMs={nowMs} formatEth={() => formatEth(minute.tipsWei, { unit: false })} align="end" alignSm="start" /> : undefined} />
               <Stat label="Share of all fees" size="sm" value={minute ? shareOf(minute.tipsWei, minute.feesWei) : "n/a"} />
             </div>
             <p className="text-xs text-ink-3">Tips paid, millionths of an ETH per {TIP_BAR_S} s</p>
-            <TipChart bars={bars} />
+            <TipChart bars={bars} price={price} />
           </Card>
         </div>
       )}
-      {hour ? (
-        <Card className="mt-4">
-          <Label>Transactions, {hourLabel(activity.hourSince, snapshot.sampledAt)}</Label>
-          <div className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-            <Stat label="Transactions" size="sm" value={formatInteger(hour.txs)} hint={`${shareOf(hour.failed, hour.txs)} failed`} />
-            <Stat label="Wallets" size="sm" value={formatInteger(hour.senders)} hint={off ? undefined : `${formatInteger(hour.tippers)} tipped`} />
-            <Stat label="Median fee" size="sm" value={hour.medianFeeWei === null ? "n/a" : formatEth(hour.medianFeeWei, { unit: false })} unit={hour.medianFeeWei === null ? undefined : "ETH"} hint={hour.medianFeeWei === null ? undefined : <Usd wei={hour.medianFeeWei} ethUsd={snapshot.ethUsd} nowMs={nowMs} />} />
-            {off ? null : (
-              <>
-                <Stat label="Tips" size="sm" value={formatEth(hour.tipsWei, { unit: false })} unit="ETH" hint={<Usd wei={hour.tipsWei} ethUsd={snapshot.ethUsd} nowMs={nowMs} />} />
-                <Stat label="Tips on swaps" size="sm" value={shareOf(hour.swapTipsWei, hour.tipsWei)} hint="of all tips paid" />
-                <Stat label="Tips wasted" size="sm" value={shareOf(hour.failedTipsWei, hour.tipsWei)} hint={`on ${formatInteger(hour.tippedFailed)} failed transactions`} />
-              </>
-            )}
-          </div>
-          {off ? null : <TopContracts contracts={activity.topContracts} total={hour} explorerUrl={explorerUrl} />}
-        </Card>
-      ) : null}
-      {snapshot.fastFeed ? (
-        <div className="mt-4">
-          <FastFeedCard feed={snapshot.fastFeed} explorerUrl={explorerUrl} />
-        </div>
-      ) : null}
     </Section>
   );
 }

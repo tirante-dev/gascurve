@@ -296,6 +296,26 @@ func TestEndpoints(t *testing.T) {
 				t.Fatalf("series 30d: %+v", s)
 			}
 		}},
+		{"/api/v1/networks/robinhood/series?range=7d", 200, cacheHistory, func(t *testing.T, b []byte) {
+			var s model.Series
+			decode(t, b, &s)
+			if s.Range != "7d" || s.Resolution != "15m" || len(s.Points) != 3 {
+				t.Fatalf("series 7d: %+v", s)
+			}
+			if s.From != now.Add(-7*24*time.Hour).Unix() || s.To != now.Add(time.Second).Unix() {
+				t.Fatalf("series 7d window: %d..%d", s.From, s.To)
+			}
+		}},
+		{"/api/v1/networks/robinhood/series?range=90d", 200, cacheHistory, func(t *testing.T, b []byte) {
+			var s model.Series
+			decode(t, b, &s)
+			if s.Range != "90d" || s.Resolution != "1h" || len(s.Points) != 3 || len(s.ConstraintSets) != 2 {
+				t.Fatalf("series 90d: %+v", s)
+			}
+			if s.From != now.Add(-90*24*time.Hour).Unix() || s.To != now.Add(time.Second).Unix() {
+				t.Fatalf("series 90d window: %d..%d", s.From, s.To)
+			}
+		}},
 		{"/api/v1/networks/robinhood/series?range=all", 200, cacheHistory, func(t *testing.T, b []byte) {
 			var s model.Series
 			decode(t, b, &s)
@@ -367,6 +387,20 @@ func TestEndpoints(t *testing.T) {
 				t.Fatalf("batches 1h window: %d..%d", s.From, s.To)
 			}
 		}},
+		{"/api/v1/networks/robinhood/batches?range=7d", 200, cacheHistory, func(t *testing.T, b []byte) {
+			var s model.BatchSeries
+			decode(t, b, &s)
+			if s.Range != "7d" || s.Resolution != "15m" || s.From != now.Add(-7*24*time.Hour).Unix() {
+				t.Fatalf("batches 7d: %+v", s)
+			}
+		}},
+		{"/api/v1/networks/robinhood/batches?range=90d", 200, cacheHistory, func(t *testing.T, b []byte) {
+			var s model.BatchSeries
+			decode(t, b, &s)
+			if s.Range != "90d" || s.Resolution != "1h" || s.From != now.Add(-90*24*time.Hour).Unix() {
+				t.Fatalf("batches 90d: %+v", s)
+			}
+		}},
 		{"/api/v1/networks/robinhood/batches?range=x", 400, cacheNone, nil},
 		{"/api/v1/networks/robinhood/l1?range=24h", 200, cacheHistory, func(t *testing.T, b []byte) {
 			var s model.L1Series
@@ -380,6 +414,13 @@ func TestEndpoints(t *testing.T) {
 			decode(t, b, &s)
 			if len(s.Points) != 1 || s.From != s.Points[0].T || s.To != now.Add(time.Second).Unix() {
 				t.Fatalf("l1 hourly: %+v", s)
+			}
+		}},
+		{"/api/v1/networks/robinhood/l1?range=90d", 200, cacheHistory, func(t *testing.T, b []byte) {
+			var s model.L1Series
+			decode(t, b, &s)
+			if s.Range != "90d" || len(s.Points) != 1 || s.From != now.Add(-90*24*time.Hour).Unix() {
+				t.Fatalf("l1 90d: %+v", s)
 			}
 		}},
 		{"/api/v1/networks/robinhood/l1?range=x", 400, cacheNone, nil},

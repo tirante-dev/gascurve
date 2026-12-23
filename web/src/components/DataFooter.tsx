@@ -2,10 +2,10 @@
 
 import { useTicker } from "@/hooks/useTicker";
 import { unvouchedKind } from "@/lib/fidelity";
-import type { LiveSnapshot, LiveStatus, Network, NetworkStatus, Series, StatusResponse } from "@/types";
+import type { HealthStatus, LiveSnapshot, LiveStatus, Network, NetworkStatus, Series, StatusResponse } from "@/types";
 import { formatAgo, formatDateTime, formatInteger } from "@/utils/format";
 import { matchingNetworkStatus } from "@/utils/network";
-import { Bips } from "./primitives";
+import { Bips, Reserve } from "./primitives";
 
 const TRANSPORT_COPY: Record<LiveStatus, string> = {
   connecting: "WebSocket connecting",
@@ -67,6 +67,9 @@ function listenerStatus(apiStatus: StatusResponse | null): string {
   return `${listener.ready ? "ready" : "not ready"}; ${counted(listener.reconnects, "reconnect")}${error}`;
 }
 
+/** The dot beside the closed footer's health word: only a real data-quality state takes a warning colour. */
+const HEALTH_DOT: Record<HealthStatus | "unknown", string> = { healthy: "bg-good", degraded: "bg-warning", disabled: "bg-ink-3", unknown: "bg-ink-3" };
+
 /** `now` is for a caller that fixes the clock; left out, the footer keeps its own so the page above it does not tick. */
 export function DataFooter({ snapshot, series, networkInfo, route, status, apiStatus, now }: { snapshot: LiveSnapshot | null; series: Series | null; networkInfo: Network | null; route?: string; status: LiveStatus; apiStatus: StatusResponse | null; now?: number }) {
   const ticked = useTicker(now === undefined ? 1000 : 0);
@@ -83,9 +86,33 @@ export function DataFooter({ snapshot, series, networkInfo, route, status, apiSt
   const telemetryAt = heartbeatAt ? Date.parse(heartbeatAt) : Number.NaN;
   const telemetry = heartbeatAt && Number.isFinite(telemetryAt) ? `${formatDateTime(heartbeatAt)} (${formatAgo(Math.max(0, (clock - telemetryAt) / 1000))})` : "unknown";
   const webVersion = process.env.NEXT_PUBLIC_APP_VERSION ?? "dev";
+  const health = networkStatus?.status ?? "unknown";
   return (
-    <footer className="vw-rule py-8 text-xs leading-relaxed text-ink-2">
-      <div className="grid gap-6 md:grid-cols-3">
+    <footer className="vw-rule py-6 text-xs leading-relaxed text-ink-2">
+      {/* The detail is for the curious and the operator: closed, the footer is one line a reader can trust at a glance. */}
+      <details className="group">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 [&::-webkit-details-marker]:hidden">
+          <span className="inline-flex items-center gap-1.5 text-ink">
+            <span className={`inline-block h-2 w-2 rounded-full ${HEALTH_DOT[health]}`} aria-hidden="true" />
+            Data <Reserve widest="degraded">{health}</Reserve>
+          </span>
+          {/* A sample stamped a moment ahead of this browser's clock is skew, not a missing sample. The
+              reserves keep the line still as the age ticks and the first sample lands. */}
+          <span className="num">
+            last sample <Reserve widest="59 min ago">{snapshot ? formatAgo(Math.max(0, sampledAgo ?? 0)) : "unknown"}</Reserve>
+          </span>
+          <span className="num">
+            block <Reserve widest="000,000,000">{snapshot ? formatInteger(snapshot.block.number) : "unknown"}</Reserve>
+          </span>
+          <span className="text-accent underline-offset-2 group-hover:underline">
+            <span className="group-open:hidden">Data and method details</span>
+            <span className="hidden group-open:inline">Hide details</span>
+          </span>
+          <a href="https://tirante.dev" target="_blank" rel="noopener noreferrer" className="ml-auto text-[11px] font-medium uppercase tracking-[0.1em] text-label hover:text-accent-2-text">
+            powered by tirante.dev
+          </a>
+        </summary>
+        <div className="mt-6 grid gap-6 md:grid-cols-3">
         <div>
           <h2 className="mb-2 text-sm font-semibold text-ink">What is live</h2>
           <p>
@@ -156,16 +183,10 @@ export function DataFooter({ snapshot, series, networkInfo, route, status, apiSt
               {apiStatus ? `, api ${apiStatus.version}` : ""}
             </dd>
           </dl>
-          <p className="mt-3 text-[11px] font-medium uppercase tracking-[0.1em] text-label">
-            <a href="https://tirante.dev" target="_blank" rel="noopener noreferrer" className="hover:text-accent-2-text">
-              powered by tirante.dev
-            </a>
-          </p>
         </div>
-      </div>
-      <p className="mt-6 text-ink-3">
-        Times are shown in your local zone with its abbreviation; owner actions in UTC.
-      </p>
+        </div>
+        <p className="mt-6 text-ink-3">Times are shown in your local zone with its abbreviation; owner actions show UTC on hover.</p>
+      </details>
     </footer>
   );
 }

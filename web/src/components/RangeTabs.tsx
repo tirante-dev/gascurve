@@ -1,5 +1,9 @@
 "use client";
 
+import { Reserve } from "./primitives";
+
+const UPDATING = "updating";
+
 /** One choice in a segmented control: the value it selects and the word on it. */
 export type RangeOption<T extends string> = { value: T; label: string };
 
@@ -25,7 +29,7 @@ export function RangeTabs<T extends string>({
   loading?: boolean;
 }) {
   return (
-    <div className="flex min-w-0 max-w-full flex-col items-start gap-1">
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
       <div className="vw-control flex max-w-full flex-wrap gap-y-0.5 p-0.5" role="group" aria-label={label}>
         {options.map((option) => {
           const selected = option.value === value;
@@ -42,11 +46,10 @@ export function RangeTabs<T extends string>({
           );
         })}
       </div>
-      {loading ? (
-        <span className="text-xs text-ink-3" role="status">
-          updating
-        </span>
-      ) : null}
+      {/* Always in place, emptied rather than removed: a note that came and went would move everything under the bar. */}
+      <span className="text-xs text-ink-3" role="status">
+        <Reserve widest={UPDATING}>{loading ? UPDATING : ""}</Reserve>
+      </span>
     </div>
   );
 }

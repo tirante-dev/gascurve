@@ -187,6 +187,18 @@ func (p *Postgres) ActivityBuckets(ctx context.Context, chainID uint64, resoluti
 		chainID, resolution, from, to)
 }
 
+// FirstBucket returns the start of the oldest bucket at resolution holding blocks, false when none does.
+func (p *Postgres) FirstBucket(ctx context.Context, chainID uint64, resolution string) (time.Time, bool, error) {
+	row, err := getOne[struct {
+		Start time.Time `db:"bucket_start"`
+	}](ctx, p, `SELECT bucket_start FROM buckets WHERE chain_id = $1 AND resolution = $2 AND blocks > 0 ORDER BY bucket_start LIMIT 1`,
+		chainID, resolution)
+	if err != nil || row == nil {
+		return time.Time{}, false, err
+	}
+	return row.Start.UTC(), true, nil
+}
+
 // BlockActivity returns the activity of every block over (from, to].
 func (p *Postgres) BlockActivity(ctx context.Context, chainID uint64, from, to time.Time) ([]Activity, error) {
 	return selectAll[Activity](ctx, p, `SELECT activity FROM blocks WHERE chain_id = $1 AND ts > $2 AND ts <= $3`, chainID, from, to)

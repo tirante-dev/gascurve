@@ -2,6 +2,7 @@
 // network list the sitemap and index page fall back to. Pure, so it is testable without a DOM or api.
 
 import type { Metadata } from "next";
+import { pageHref, type PageId } from "@/lib/pages";
 import { networkLabel } from "@/utils/network";
 
 export const SITE_NAME = "gascurve";
@@ -38,18 +39,23 @@ export function absoluteUrl(path: string, base: string = SITE_URL): string {
 export const PRIMARY_NETWORK = "robinhood";
 export const PRIMARY_NETWORK_NAME = "Robinhood Chain";
 
-export type SiteNetwork = { name: string; displayName: string; primary: boolean };
+export type SiteNetwork = { name: string; displayName: string; chainId: number; primary: boolean };
 
 /** The networks the published site serves, mirroring config.yaml. The api is the authority at runtime, but
  * the sitemap and server rendered titles are built where it cannot be fetched, so add a network here too,
  * and drop one here when config.yaml turns it off: the api hides a disabled network from every route,
  * which the index page and the sitemap, rendered without it, cannot know. */
 export const SITE_NETWORKS: readonly SiteNetwork[] = [
-  { name: PRIMARY_NETWORK, displayName: PRIMARY_NETWORK_NAME, primary: true },
-  { name: "robinhood-testnet", displayName: "Robinhood Chain Testnet", primary: false },
-  { name: "arbitrum-one", displayName: "Arbitrum One", primary: false },
-  { name: "arbitrum-sepolia", displayName: "Arbitrum Sepolia", primary: false },
+  { name: PRIMARY_NETWORK, displayName: PRIMARY_NETWORK_NAME, chainId: 4663, primary: true },
+  { name: "robinhood-testnet", displayName: "Robinhood Chain Testnet", chainId: 46630, primary: false },
+  { name: "arbitrum-one", displayName: "Arbitrum One", chainId: 42161, primary: false },
+  { name: "arbitrum-sepolia", displayName: "Arbitrum Sepolia", chainId: 421614, primary: false },
 ];
+
+/** A route's network as the site knows it, by name or chain id, for what renders before the api answers. */
+export function siteNetwork(param: string): SiteNetwork | undefined {
+  return SITE_NETWORKS.find((n) => n.name === param || String(n.chainId) === param);
+}
 
 /** What to call a network in server rendered copy: config.yaml's name, or the route parameter title cased. */
 export function networkDisplayName(param: string): string {
@@ -100,4 +106,34 @@ export function pageMetadata({ network, title, description, path, canonical }: {
     openGraph: { type: "website", siteName: SITE_NAME, url: absoluteUrl(path), title, description, images },
     twitter: { card: "summary_large_image", title, description, images },
   };
+}
+
+const PAGE_SEO: Record<PageId, { title: (name: string) => string; description: (name: string) => string }> = {
+  overview: {
+    title: (name) => `${name} gas tracker: live base fee and tips`,
+    description: (name) => `Live gas prices for ${name}: the base fee and the going tip in one figure, with pages for the pricer, priority fees, Fast Feed and fee flows.`,
+  },
+  "base-fee": {
+    title: (name) => `${name} base fee: pricer, backlogs and history`,
+    description: (name) => `The ${name} Nitro base fee pricer live: its constraint backlogs, the equation, history at every range and owner parameter changes.`,
+  },
+  "priority-fees": {
+    title: (name) => `${name} priority fees: live tips and history`,
+    description: (name) => `What ${name} transactions tip above the base fee: the live bid ladder, who tips, and tip history over every range.`,
+  },
+  "fast-feed": {
+    title: (name) => `${name} Fast Feed tickets`,
+    description: (name) => `The ${name} Fast Feed ticket round live, its price and sales, and ticket history over every range.`,
+  },
+  fees: {
+    title: (name) => `${name} fee flows and L1 costs`,
+    description: (name) => `Where ${name} fees go, by destination, and ArbOS-attributed batch-posting cost against poster fees.`,
+  },
+};
+
+/** The metadata of one of a network's pages. A chain-id route renders the same page; only the name form is canonical. */
+export function networkPageMetadata(network: string, id: PageId, canonical: boolean): Metadata {
+  const name = networkDisplayName(network);
+  const seo = PAGE_SEO[id];
+  return pageMetadata({ network, title: seo.title(name), description: seo.description(name), path: pageHref(network, id), canonical });
 }

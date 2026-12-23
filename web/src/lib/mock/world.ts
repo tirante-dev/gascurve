@@ -166,14 +166,18 @@ export class Demand {
 const RANGE_SPEC: Record<SeriesRange, { seconds: number; resolution: Series["resolution"]; span: number; spread: number }> = {
   "1h": { seconds: 5, resolution: "5s", span: 3600, spread: 1 },
   "24h": { seconds: 60, resolution: "1m", span: 86_400, spread: 1 },
+  "7d": { seconds: 900, resolution: "15m", span: 7 * 86_400, spread: 60 },
   "30d": { seconds: 900, resolution: "15m", span: 30 * 86_400, spread: 60 },
+  "90d": { seconds: 3600, resolution: "1h", span: 90 * 86_400, spread: 900 },
   all: { seconds: 3600, resolution: "1h", span: Number.POSITIVE_INFINITY, spread: 900 },
 };
 
 const BATCH_RESOLUTION: Record<SeriesRange, { seconds: number; resolution: BatchResolution }> = {
   "1h": { seconds: 15, resolution: "batch" },
   "24h": { seconds: 900, resolution: "15m" },
+  "7d": { seconds: 900, resolution: "15m" },
   "30d": { seconds: 3600, resolution: "1h" },
+  "90d": { seconds: 3600, resolution: "1h" },
   all: { seconds: 3600, resolution: "1h" },
 };
 

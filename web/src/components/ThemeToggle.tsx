@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { Reserve } from "./primitives";
 
 export type ThemeChoice = "system" | "light" | "dark";
 export const THEME_STORAGE_KEY = "gascurve:theme";
@@ -77,7 +78,7 @@ export function ThemeToggle() {
       <span className="text-accent-2-text" aria-hidden="true">
         {GLYPH[choice]}
       </span>
-      theme: {choice}
+      theme: <Reserve widest="system">{choice}</Reserve>
     </button>
   );
 }

@@ -59,6 +59,22 @@ func (m *MemStore) ActivityBuckets(_ context.Context, chainID uint64, resolution
 	return out, nil
 }
 
+func (m *MemStore) FirstBucket(_ context.Context, chainID uint64, resolution string) (time.Time, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("FirstBucket"); err != nil {
+		return time.Time{}, false, err
+	}
+	var first time.Time
+	found := false
+	for _, b := range m.BucketRows {
+		if b.ChainID == chainID && b.Resolution == resolution && b.Blocks > 0 && (!found || b.BucketStart.Before(first)) {
+			first, found = b.BucketStart.UTC(), true
+		}
+	}
+	return first, found, nil
+}
+
 func (m *MemStore) NewestActivityGap(_ context.Context, chainID uint64, from, to, minutesFrom time.Time) (time.Time, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

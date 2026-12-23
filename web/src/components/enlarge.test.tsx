@@ -16,8 +16,10 @@ vi.mock("recharts", async (importOriginal) => {
   return { ...original, ResponsiveContainer: Sized };
 });
 
+const path = vi.hoisted(() => ({ current: "/robinhood/base-fee" }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ network: "robinhood" }),
+  usePathname: () => path.current,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
@@ -110,8 +112,26 @@ vi.mock("@/hooks/useNetworkLive", () => ({
   }),
 }));
 
+import { setHeroRange } from "@/lib/hero";
+import { pageHref, SECTION_PAGE, type PageId } from "@/lib/pages";
 import { HowItWorks } from "./HowItWorks";
-import { NetworkPage } from "./NetworkPage";
+import { BaseFeePage, FastFeedPage, FeesPage, PriorityFeesPage } from "./NetworkPages";
+import { NetworkShell } from "./NetworkShell";
+import { OverviewPage } from "./OverviewPage";
+
+const PAGE_COMPONENTS: Record<PageId, () => React.ReactNode> = {
+  overview: () => <OverviewPage />,
+  "base-fee": () => <BaseFeePage />,
+  "priority-fees": () => <PriorityFeesPage />,
+  "fast-feed": () => <FastFeedPage />,
+  fees: () => <FeesPage />,
+};
+
+/** One of the network's pages inside the shell every tab shares, at its own path. */
+function renderPage(id: PageId) {
+  path.current = pageHref("robinhood", id);
+  return render(<NetworkShell network="robinhood">{PAGE_COMPONENTS[id]()}</NetworkShell>);
+}
 
 /** The link a card's enlarge control is, by what it is announced as. */
 function enlarge(name: RegExp | string): HTMLElement {
@@ -121,10 +141,11 @@ function enlarge(name: RegExp | string): HTMLElement {
 describe("the enlarge control on every chart card", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    setHeroRange("live");
   });
 
   it("links the hero, the sawtooth and every history chart to its own page, at the range on screen", () => {
-    render(<NetworkPage network="robinhood" />);
+    renderPage("base-fee");
 
     // The hero carries the range its own control is set to.
     expect(enlarge("Base fee")).toHaveAttribute("href", "/robinhood/charts/base-fee?range=live");
@@ -132,36 +153,38 @@ describe("the enlarge control on every chart card", () => {
     expect(enlarge("the constraint 1 backlog")).toHaveAttribute("href", "/robinhood/charts/backlog-sawtooth?constraint=0");
     expect(screen.queryByRole("link", { name: "Open the constraint 2 backlog enlarged" })).toBeNull();
 
-    // The history charts carry the section's range.
-    expect(enlarge("Contribution to x per constraint")).toHaveAttribute("href", "/robinhood/charts/contribution?range=24h");
+    // On Live the history charts draw the last hour, and say so in their links.
+    expect(enlarge("Contribution to x per constraint")).toHaveAttribute("href", "/robinhood/charts/contribution?range=1h");
     // Throughput sits in the hero now, on the hero's range and not the history section's.
     expect(enlarge("Gas throughput")).toHaveAttribute("href", "/robinhood/charts/gas-per-second?range=live");
     // One per slot, each naming the slot it enlarges.
-    expect(enlarge(/^Open the C1 .* backlog enlarged$/)).toHaveAttribute("href", "/robinhood/charts/backlogs?range=24h&constraint=0");
-    expect(enlarge(/^Open the C2 .* backlog enlarged$/)).toHaveAttribute("href", "/robinhood/charts/backlogs?range=24h&constraint=1");
-    expect(enlarge("Fees collected per bucket")).toHaveAttribute("href", "/robinhood/charts/fee-flows?range=24h");
-
-    expect(enlarge("Poster fees against ArbOS-attributed batch cost")).toHaveAttribute("href", "/robinhood/charts/l1?range=24h");
-
+    expect(enlarge(/^Open the C1 .* backlog enlarged$/)).toHaveAttribute("href", "/robinhood/charts/backlogs?range=1h&constraint=0");
+    expect(enlarge(/^Open the C2 .* backlog enlarged$/)).toHaveAttribute("href", "/robinhood/charts/backlogs?range=1h&constraint=1");
     // Every control says what it does on hover as well as to a screen reader.
     for (const link of screen.getAllByRole("link", { name: /enlarged$/ })) expect(link).toHaveAttribute("title", "Enlarge chart");
   });
 
-  it("follows the range control, so a link is to what the reader is looking at", async () => {
-    render(<NetworkPage network="robinhood" />);
-    await userEvent.click(within(screen.getByRole("group", { name: "History range" })).getByRole("button", { name: "30d" }));
-    expect(enlarge("Contribution to x per constraint")).toHaveAttribute("href", "/robinhood/charts/contribution?range=30d");
-    expect(enlarge("Fees collected per bucket")).toHaveAttribute("href", "/robinhood/charts/fee-flows?range=30d");
-    // The hero has a range of its own, and keeps it.
-    expect(enlarge("Base fee")).toHaveAttribute("href", "/robinhood/charts/base-fee?range=live");
-    await userEvent.click(within(screen.getByRole("group", { name: "Base fee chart range" })).getByRole("button", { name: "1h" }));
-    expect(enlarge("Base fee")).toHaveAttribute("href", "/robinhood/charts/base-fee?range=1h");
+  it("links the fee flow and L1 charts from their own page", () => {
+    renderPage("fees");
+    expect(enlarge("Fees collected per bucket")).toHaveAttribute("href", "/robinhood/charts/fee-flows?range=1h");
+    expect(enlarge("Poster fees against ArbOS-attributed batch cost")).toHaveAttribute("href", "/robinhood/charts/l1?range=1h");
   });
 
-  it("lands every back anchor on a section the network page has", () => {
-    const { container } = render(<NetworkPage network="robinhood" />);
+  it("follows the one range control, so every link is to what the reader is looking at", async () => {
+    renderPage("base-fee");
+    expect(screen.queryByRole("group", { name: "Base fee chart range" })).toBeNull();
+    await userEvent.click(within(screen.getByRole("group", { name: "Time range for every chart" })).getByRole("button", { name: "30d" }));
+    expect(enlarge("Contribution to x per constraint")).toHaveAttribute("href", "/robinhood/charts/contribution?range=30d");
+    expect(enlarge("Base fee")).toHaveAttribute("href", "/robinhood/charts/base-fee?range=30d");
+    expect(enlarge("Gas throughput")).toHaveAttribute("href", "/robinhood/charts/gas-per-second?range=30d");
+  });
+
+  it("lands every back anchor on a section of the page it names", () => {
     for (const view of CHART_VIEWS) {
+      const page = SECTION_PAGE[view.section];
+      const { container, unmount } = renderPage(page);
       expect(container.querySelector(`section#${view.section}`)).not.toBeNull();
+      unmount();
     }
   });
 

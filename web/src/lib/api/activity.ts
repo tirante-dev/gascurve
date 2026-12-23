@@ -1,7 +1,8 @@
 import type { ActivityRange, ActivitySeries } from "@/types";
 import { request, type RequestOptions } from "./core";
+import { SERIES_RANGES } from "./series";
 
-export const ACTIVITY_RANGES: readonly ActivityRange[] = ["1h", "24h", "7d", "30d", "90d"];
+export const ACTIVITY_RANGES: readonly ActivityRange[] = SERIES_RANGES;
 
 export function isActivityRange(value: string): value is ActivityRange {
   return (ACTIVITY_RANGES as readonly string[]).includes(value);
