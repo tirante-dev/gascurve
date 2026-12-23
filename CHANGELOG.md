@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.11.0](https://github.com/tirante-dev/gascurve/compare/v1.10.0...v1.11.0) (2026-12-23)
+
+
+### Features
+
+* expand the Fast Feed page with forecasts, rounds, buyers and seat cost ([#244](https://github.com/tirante-dev/gascurve/issues/244)) ([2573950](https://github.com/tirante-dev/gascurve/commit/257395054bbed350207612a8f3488362af022d62))
+* filter every chart and figure by dragging a time range ([#243](https://github.com/tirante-dev/gascurve/issues/243)) ([b1a6ccc](https://github.com/tirante-dev/gascurve/commit/b1a6cccadcb4fddbe37edd9bf61a92165abef68e))
+
+
+### Bug Fixes
+
+* **api:** judge both head checks by one age limit ([#242](https://github.com/tirante-dev/gascurve/issues/242)) ([336af31](https://github.com/tirante-dev/gascurve/commit/336af312177779394c61ff16c04697cfb16e7f1f))
+* **api:** stop reporting blocks in flight as degraded ([#241](https://github.com/tirante-dev/gascurve/issues/241)) ([1f0f823](https://github.com/tirante-dev/gascurve/commit/1f0f82316a989b0c9b69434fe8be32eb9e31a612))
+
+
+### Dependencies
+
+* bump github.com/coder/websocket from 1.8.16 to 1.8.17 in the go-minor-patch group across 1 directory ([#231](https://github.com/tirante-dev/gascurve/issues/231)) ([6a7129c](https://github.com/tirante-dev/gascurve/commit/6a7129c2fed4d4b684a01adee5292e6b2066296e))
+* **deps-dev:** bump @types/react from 19.3.3 to 19.3.4 in /web in the react group across 1 directory ([#232](https://github.com/tirante-dev/gascurve/issues/232)) ([e63c9f6](https://github.com/tirante-dev/gascurve/commit/e63c9f6c0f33f94a55c3951431981d1b5de4a8a7))
+* **deps:** bump es-toolkit from 1.52.0 to 1.54.0 in /web ([#238](https://github.com/tirante-dev/gascurve/issues/238)) ([61c6cca](https://github.com/tirante-dev/gascurve/commit/61c6ccaad88ff132e5f7541e597a14abba988f18))
+* **deps:** bump the web-minor-patch group across 1 directory with 2 updates ([#233](https://github.com/tirante-dev/gascurve/issues/233)) ([1e5daab](https://github.com/tirante-dev/gascurve/commit/1e5daab131624017f4a6750c94080e369da7ad12))
+
 ## [1.10.0](https://github.com/tirante-dev/gascurve/compare/v1.9.0...v1.10.0) (2026-12-22)
 
 
