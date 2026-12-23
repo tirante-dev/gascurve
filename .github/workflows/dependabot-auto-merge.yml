@@ -8,8 +8,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+# Keyed by actor: a maintainer's push starts a run that skips the job, and it
+# must not cancel the Dependabot run that enables auto-merge.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ github.actor }}
   cancel-in-progress: true
 
 permissions:
@@ -22,8 +24,8 @@ jobs:
     timeout-minutes: 5
     if: github.actor == 'dependabot[bot]'
     env:
-      HAS_RELEASE_APP: ${{ secrets.RELEASE_APP_ID != '' }}
-      HAS_MERGE_TOKEN: ${{ secrets.RELEASE_APP_ID != '' || secrets.RELEASE_PLEASE_TOKEN != '' }}
+      HAS_RELEASE_APP: ${{ secrets.RELEASE_APP_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '' }}
+      HAS_MERGE_TOKEN: ${{ (secrets.RELEASE_APP_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '') || secrets.RELEASE_PLEASE_TOKEN != '' }}
     steps:
       - name: Check for a merge token
         if: env.HAS_MERGE_TOKEN != 'true'
