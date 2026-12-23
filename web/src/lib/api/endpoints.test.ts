@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ACTIVITY_RANGES, getActivity, isActivityRange } from "./activity";
+import { ACTIVITY_RANGES, getActivity, getFastFeed, isActivityRange } from "./activity";
 import { getBatches } from "./batches";
 import { getConstraints, getOwnerActions } from "./constraints";
 import { getL1 } from "./l1";
@@ -17,6 +17,12 @@ function calledUrl(fetchImpl: ReturnType<typeof jsonFetch>): string {
 
 describe("endpoint modules", () => {
   afterEach(() => vi.unstubAllEnvs());
+
+  it("asks /fast-feed for a range", async () => {
+    const fetchImpl = jsonFetch({});
+    await getFastFeed("robinhood", "7d", { fetchImpl });
+    expect(calledUrl(fetchImpl)).toBe("http://localhost:8080/api/v1/networks/robinhood/fast-feed?range=7d");
+  });
 
   it("asks /activity for a range", async () => {
     const fetchImpl = jsonFetch({});

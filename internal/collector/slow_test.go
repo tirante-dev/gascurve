@@ -240,7 +240,7 @@ func TestSlowTickLargeChainAndLegacy(t *testing.T) {
 	if err := f.SlowTick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if rpc.calledTimes("BlockNumber") != 3 || rpc.logRanges[0][0] != 70_000_000 {
+	if rpc.calledTimes("BlockNumber") != 4 || rpc.logRanges[0][0] != 70_000_000 {
 		t.Fatalf("large chain scan start: %v", rpc.logRanges)
 	}
 	if v, _, _ := store.GetState(ctx, 4663, db.StateOwnerScanOrigin); v != `{"block":70000000,"archive":false}` || f.scanOrigin == nil || f.scanOrigin.Archive {

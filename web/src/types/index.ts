@@ -156,9 +156,47 @@ export type FastFeed = {
   roundSold: number;
   roundTarget: number;
   roundMax: number;
+  /** When the round opens to everyone. The fields from here to `recent` are absent only during a rolling api upgrade. */
+  holdersEndAt?: string;
+  /** What the next round charges if nothing more sells, and if this one sells out. Null while the owner has a change queued. */
+  nextPrice?: string | null;
+  nextPriceMax?: string | null;
+  updateQueued?: boolean;
+  /** The tickets giving access now, sold in the round before. Null until the purchase history has been read. */
+  active?: { tickets: number; buyers: number } | null;
+  recent?: TicketSale[];
   /** Null until the purchase history has been read up to the head. */
   totals: { tickets: number; buyers: number; revenue: string; dayRevenue: string } | null;
 };
+
+/** One purchase. `wanted` is what the buyer asked for, null until its log has been read again. */
+export type TicketSale = { at: string; txHash: string; logIndex: number; buyer: string; round: number; price: string; tickets: number; wanted: number | null };
+
+/** `rounds` consecutive rounds from `round`, which began at `t`. Counts are sums over them; prices are null when none sold. */
+export type RoundPoint = { round: number; rounds: number; t: number; tickets: number; buyers: number; renewed: number; priceMin: string | null; priceMax: string | null; revenue: string };
+
+export type TicketBuyer = { address: string; tickets: number; rounds: number; spent: string; lastRound: number };
+
+/** One ticket in each of the last `rounds` finished rounds, `priced` of which had a sale and so a known price. */
+export type SeatCost = { seconds: number; rounds: number; priced: number; cost: string };
+
+/** Whole rounds, `firstRound` through `lastRound`. `extended` when the range alone held too few to chart. */
+export type FastFeedHistory = {
+  token: string;
+  decimals: number;
+  firstRound: number;
+  lastRound: number;
+  roundSeconds: number;
+  extended: boolean;
+  points: RoundPoint[];
+  total: { rounds: number; tickets: number; revenue: string; renewed: number; buyers: number; newBuyers: number; wanted: number | null; keys: number | null };
+  topBuyers: TicketBuyer[];
+  seatCosts: SeatCost[];
+  recent: TicketSale[];
+};
+
+/** `fastFeed` is null on a chain without a ticket contract, or before its sales have been read. */
+export type FastFeedSeries = { range: ActivityRange; fastFeed: FastFeedHistory | null };
 
 /** The ranges /activity serves, each read at one bucket resolution and merged into its step. */
 /** The same six ranges as the series: one range control drives every page. */

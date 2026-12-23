@@ -170,6 +170,84 @@ func TestIntegrationTicketPurchases(t *testing.T) {
 	}
 }
 
+// TestIntegrationTicketRounds checks the per-round and per-buyer sums, and that a purchase stored before
+// orders recorded what they asked for is completed by the rescan and by nothing after it.
+func TestIntegrationTicketRounds(t *testing.T) {
+	p := openIntegration(t)
+	ctx := context.Background()
+	if err := p.UpsertNetwork(ctx, Network{ChainID: testChain, Name: "a", DisplayName: "A", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 17, 17, 0, 0, 0, time.UTC)
+	row := func(block uint64, buyer string, round, price, tickets uint64) TicketPurchase {
+		return TicketPurchase{ChainID: testChain, BlockNumber: block, LogIndex: 1, TxHash: "0x1", TS: base.Add(time.Duration(round) * time.Hour),
+			Buyer: buyer, Round: round, Price: WeiFromUint64(price), Tickets: tickets}
+	}
+	// a holds 3 then buys 1 and 1: both renewed. b skips round 2, so round 3 renews nothing of its own.
+	sales := []TicketPurchase{row(1, "a", 1, 10, 3), row(2, "b", 1, 10, 1), row(3, "a", 2, 20, 1), row(4, "a", 2, 20, 1), row(5, "b", 3, 30, 2), row(6, "c", 3, 30, 5)}
+	if err := p.InsertTicketPurchases(ctx, sales); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := p.TicketBuyerTotals(ctx, testChain, 1); err != nil || n.Keys.Valid || n.Buyers != 3 {
+		t.Fatalf("keys before the rescan: %+v %v", n, err)
+	}
+	if block, ok, err := p.IncompleteTicket(ctx, testChain, 2); err != nil || !ok || block != 2 {
+		t.Fatalf("first incomplete sale: %d %t %v", block, ok, err)
+	}
+	for i := range sales {
+		sales[i].Wanted = sql.NullInt64{Int64: int64(sales[i].Tickets), Valid: true}
+		sales[i].KeyHash = sql.NullString{String: "k" + sales[i].Buyer, Valid: true}
+	}
+	sales[5].Wanted.Int64 = 9
+	// An endpoint can answer with the same log twice.
+	if err := p.InsertTicketPurchases(ctx, append(sales, sales[0])); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := p.IncompleteTicket(ctx, testChain, 0); err != nil || ok {
+		t.Fatalf("incomplete sales after the reread: %t %v", ok, err)
+	}
+	sales[5].Wanted.Int64 = 100
+	if err := p.InsertTicketPurchases(ctx, sales[5:]); err != nil {
+		t.Fatal(err)
+	}
+	rounds, err := p.TicketRounds(ctx, testChain, 2, 6)
+	if err != nil || len(rounds) != 2 {
+		t.Fatalf("rounds: %+v %v", rounds, err)
+	}
+	if r := rounds[0]; r.Round != 2 || r.Tickets != 2 || r.Buyers != 1 || r.Renewed != 2 || r.Price.String() != "20" || r.Revenue.String() != "40" || r.Wanted.Int64 != 2 || !r.FirstSale.Equal(base.Add(2*time.Hour)) {
+		t.Fatalf("round 2: %+v", r)
+	}
+	if r := rounds[1]; r.Tickets != 7 || r.Buyers != 2 || r.Renewed != 0 || r.Wanted.Int64 != 8 {
+		t.Fatalf("round 3: %+v", r)
+	}
+	if at, err := p.TicketTimes(ctx, testChain, 2, 3); err != nil || len(at) != 2 || !at[3].Equal(base.Add(2*time.Hour)) {
+		t.Fatalf("times: %v %v", at, err)
+	}
+	if s, err := p.TicketSpan(ctx, testChain, base.Add(2*time.Hour)); err != nil || s.First.Int64 != 1 || s.Since.Int64 != 2 || s.Last.Int64 != 3 {
+		t.Fatalf("span: %+v %v", s, err)
+	}
+	if s, err := p.TicketSpan(ctx, testChain, base.Add(9*time.Hour)); err != nil || !s.First.Valid || s.Since.Valid {
+		t.Fatalf("span with no recent sale: %+v %v", s, err)
+	}
+	if n, err := p.TicketBuyerTotals(ctx, testChain, 2); err != nil || n.Buyers != 3 || n.NewBuyers != 1 || n.Keys.Int64 != 3 {
+		t.Fatalf("buyers: %+v %v", n, err)
+	}
+	buyers, err := p.TicketBuyers(ctx, testChain, 1, 2)
+	if err != nil || len(buyers) != 2 || buyers[0].Buyer != "c" || buyers[1].Buyer != "a" || buyers[1].Tickets != 5 || buyers[1].Rounds != 2 || buyers[1].Spent.String() != "70" || buyers[1].LastRound != 2 {
+		t.Fatalf("top buyers: %+v %v", buyers, err)
+	}
+	if c, err := p.SeatCost(ctx, testChain, 1, 3); err != nil || c.Rounds != 2 || c.Cost.String() != "30" {
+		t.Fatalf("seat cost: %+v %v", c, err)
+	}
+	recent, err := p.RecentTickets(ctx, testChain, 2)
+	if err != nil || len(recent) != 2 || recent[0].BlockNumber != 6 || recent[0].Sale(200).Tickets != 5 || *recent[0].Sale(200).Wanted != 9 || *recent[0].Sale(2).Wanted != 5 {
+		t.Fatalf("recent: %+v %v", recent, err)
+	}
+	if got, err := p.TicketTotals(ctx, testChain, 2, base); err != nil || got.PrevTickets != 4 || got.PrevBuyers != 2 {
+		t.Fatalf("seats held during round 2: %+v %v", got, err)
+	}
+}
+
 // TestIntegrationFillActivity checks that the activity backfill finds the newest bucket missing a
 // record and writes one only where the bucket has none and counted exactly the blocks merged.
 func TestIntegrationFillActivity(t *testing.T) {

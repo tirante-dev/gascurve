@@ -171,6 +171,7 @@ func (s *Server) routes() chi.Router {
 				r.Get("/blocks", s.handleBlocks)
 				r.Get("/series", s.handleSeries)
 				r.Get("/activity", s.handleActivity)
+				r.Get("/fast-feed", s.handleFastFeed)
 				r.Get("/constraints", s.handleConstraints)
 				r.Get("/owner-actions", s.handleOwnerActions)
 				r.Get("/batches", s.handleBatches)

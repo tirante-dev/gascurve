@@ -2,8 +2,10 @@ package dbtest
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
 	"time"
 
@@ -142,7 +144,10 @@ func (m *MemStore) InsertTicketPurchases(_ context.Context, rows []db.TicketPurc
 	}
 	for _, r := range rows {
 		key := fmt.Sprintf("%d/%d/%d", r.ChainID, r.BlockNumber, r.LogIndex)
-		if _, ok := m.TicketRows[key]; !ok {
+		if old, ok := m.TicketRows[key]; ok && !old.Wanted.Valid {
+			old.Wanted, old.KeyHash = r.Wanted, r.KeyHash
+			m.TicketRows[key] = old
+		} else if !ok {
 			m.TicketRows[key] = r
 		}
 	}
@@ -156,7 +161,7 @@ func (m *MemStore) TicketTotals(_ context.Context, chainID, round uint64, since 
 		return db.TicketTotals{}, err
 	}
 	out := db.TicketTotals{Revenue: db.NewWei(nil), DayRevenue: db.NewWei(nil)}
-	buyers := map[string]bool{}
+	buyers, prev := map[string]bool{}, map[string]bool{}
 	for _, r := range m.TicketRows {
 		if r.ChainID != chainID {
 			continue
@@ -168,11 +173,15 @@ func (m *MemStore) TicketTotals(_ context.Context, chainID, round uint64, since 
 		if r.Round == round {
 			out.RoundTickets += r.Tickets
 		}
+		if r.Round+1 == round {
+			out.PrevTickets += r.Tickets
+			prev[r.Buyer] = true
+		}
 		if r.TS.After(since) {
 			out.DayRevenue.Add(out.DayRevenue.Int, paid)
 		}
 	}
-	out.Buyers = uint64(len(buyers))
+	out.Buyers, out.PrevBuyers = uint64(len(buyers)), uint64(len(prev))
 	return out, nil
 }
 
@@ -211,4 +220,207 @@ func (m *MemStore) TicketBuckets(_ context.Context, chainID uint64, from, to tim
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].T.Before(out[j].T) })
 	return out, nil
+}
+
+// tickets lists a chain's purchases in block order. The caller holds the lock.
+func (m *MemStore) tickets(chainID uint64) []db.TicketPurchase {
+	var out []db.TicketPurchase
+	for _, r := range m.TicketRows {
+		if r.ChainID == chainID {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].BlockNumber != out[j].BlockNumber {
+			return out[i].BlockNumber < out[j].BlockNumber
+		}
+		return out[i].LogIndex < out[j].LogIndex
+	})
+	return out
+}
+
+func paidFor(r db.TicketPurchase) *big.Int {
+	return new(big.Int).Mul(r.Price.BigInt(), new(big.Int).SetUint64(r.Tickets))
+}
+
+func (m *MemStore) RecentTickets(_ context.Context, chainID uint64, limit int) ([]db.TicketPurchase, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("RecentTickets"); err != nil {
+		return nil, err
+	}
+	out := m.tickets(chainID)
+	slices.Reverse(out)
+	return out[:min(limit, len(out))], nil
+}
+
+func (m *MemStore) TicketSpan(_ context.Context, chainID uint64, since time.Time) (db.TicketSpan, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("TicketSpan"); err != nil {
+		return db.TicketSpan{}, err
+	}
+	var out db.TicketSpan
+	lower := func(v *sql.NullInt64, round uint64) {
+		if !v.Valid || int64(round) < v.Int64 {
+			*v = sql.NullInt64{Int64: int64(round), Valid: true}
+		}
+	}
+	for _, r := range m.tickets(chainID) {
+		lower(&out.First, r.Round)
+		out.Last = sql.NullInt64{Int64: max(out.Last.Int64, int64(r.Round)), Valid: true}
+		if !r.TS.Before(since) {
+			lower(&out.Since, r.Round)
+		}
+	}
+	return out, nil
+}
+
+func (m *MemStore) TicketRounds(_ context.Context, chainID, from, roundMax uint64) ([]db.TicketRound, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("TicketRounds"); err != nil {
+		return nil, err
+	}
+	held := map[uint64]map[string]uint64{}
+	rounds := map[uint64]*db.TicketRound{}
+	for _, r := range m.tickets(chainID) {
+		t := rounds[r.Round]
+		if t == nil {
+			t = &db.TicketRound{Round: r.Round, FirstSale: r.TS, Price: r.Price, Revenue: db.NewWei(nil), Wanted: sql.NullInt64{Valid: true}}
+			rounds[r.Round], held[r.Round] = t, map[string]uint64{}
+		}
+		t.Tickets += r.Tickets
+		t.Revenue.Add(t.Revenue.Int, paidFor(r))
+		t.Wanted.Int64 += min(r.Wanted.Int64, int64(max(r.Tickets, roundMax)))
+		t.Wanted.Valid = t.Wanted.Valid && r.Wanted.Valid
+		held[r.Round][r.Buyer] += r.Tickets
+	}
+	out := []db.TicketRound{}
+	for n, t := range rounds {
+		if n < from {
+			continue
+		}
+		t.Buyers = uint64(len(held[n]))
+		for buyer, tickets := range held[n] {
+			t.Renewed += min(tickets, held[n-1][buyer])
+		}
+		out = append(out, *t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Round < out[j].Round })
+	return out, nil
+}
+
+func (m *MemStore) TicketBuyers(_ context.Context, chainID, from uint64, limit int) ([]db.TicketBuyer, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("TicketBuyers"); err != nil {
+		return nil, err
+	}
+	buyers := map[string]*db.TicketBuyer{}
+	rounds := map[string]map[uint64]bool{}
+	for _, r := range m.tickets(chainID) {
+		if r.Round < from {
+			continue
+		}
+		b := buyers[r.Buyer]
+		if b == nil {
+			b = &db.TicketBuyer{Buyer: r.Buyer, Spent: db.NewWei(nil)}
+			buyers[r.Buyer], rounds[r.Buyer] = b, map[uint64]bool{}
+		}
+		b.Tickets += r.Tickets
+		b.Spent.Add(b.Spent.Int, paidFor(r))
+		b.LastRound = max(b.LastRound, r.Round)
+		rounds[r.Buyer][r.Round] = true
+	}
+	out := []db.TicketBuyer{}
+	for buyer, b := range buyers {
+		b.Rounds = uint64(len(rounds[buyer]))
+		out = append(out, *b)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Tickets != out[j].Tickets {
+			return out[i].Tickets > out[j].Tickets
+		}
+		if c := out[i].Spent.Cmp(out[j].Spent.Int); c != 0 {
+			return c > 0
+		}
+		return out[i].Buyer < out[j].Buyer
+	})
+	return out[:min(limit, len(out))], nil
+}
+
+func (m *MemStore) TicketBuyerTotals(_ context.Context, chainID, from uint64) (db.TicketBuyerTotals, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("TicketBuyerTotals"); err != nil {
+		return db.TicketBuyerTotals{}, err
+	}
+	before, buyers, keys := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	out := db.TicketBuyerTotals{Keys: sql.NullInt64{Valid: true}}
+	for _, r := range m.tickets(chainID) {
+		if r.Round < from {
+			before[r.Buyer] = true
+			continue
+		}
+		buyers[r.Buyer], keys[r.KeyHash.String] = true, true
+		out.Keys.Valid = out.Keys.Valid && r.KeyHash.Valid
+	}
+	for b := range buyers {
+		if !before[b] {
+			out.NewBuyers++
+		}
+	}
+	out.Buyers = uint64(len(buyers))
+	if out.Keys.Valid {
+		out.Keys.Int64 = int64(len(keys))
+	}
+	return out, nil
+}
+
+func (m *MemStore) SeatCost(_ context.Context, chainID, from, to uint64) (db.SeatCost, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("SeatCost"); err != nil {
+		return db.SeatCost{}, err
+	}
+	out, seen := db.SeatCost{Cost: db.NewWei(nil)}, map[uint64]bool{}
+	for _, r := range m.tickets(chainID) {
+		if r.Round < from || r.Round >= to || seen[r.Round] {
+			continue
+		}
+		seen[r.Round] = true
+		out.Rounds++
+		out.Cost.Add(out.Cost.Int, r.Price.BigInt())
+	}
+	return out, nil
+}
+
+func (m *MemStore) TicketTimes(_ context.Context, chainID, from, to uint64) (map[uint64]time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("TicketTimes"); err != nil {
+		return nil, err
+	}
+	out := map[uint64]time.Time{}
+	for _, r := range m.tickets(chainID) {
+		if r.BlockNumber >= from && r.BlockNumber <= to {
+			out[r.BlockNumber] = r.TS
+		}
+	}
+	return out, nil
+}
+
+func (m *MemStore) IncompleteTicket(_ context.Context, chainID, from uint64) (block uint64, ok bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail("IncompleteTicket"); err != nil {
+		return 0, false, err
+	}
+	for _, r := range m.tickets(chainID) {
+		if r.BlockNumber >= from && !r.Wanted.Valid && (!ok || r.BlockNumber < block) {
+			block, ok = r.BlockNumber, true
+		}
+	}
+	return block, ok, nil
 }

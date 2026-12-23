@@ -80,6 +80,18 @@ type FastFeed struct {
 	RoundSold   uint64 `json:"roundSold"`
 	RoundTarget uint64 `json:"roundTarget"`
 	RoundMax    uint64 `json:"roundMax"`
+	// HoldersEndAt is when the round opens to everyone: before it only the last round's holders can buy.
+	HoldersEndAt string `json:"holdersEndAt"`
+	// NextPrice is what the next round charges if nothing more sells, its lowest possible price, and
+	// NextPriceMax what it charges if the round sells out. Null while the owner has a change queued.
+	NextPrice    *string `json:"nextPrice"`
+	NextPriceMax *string `json:"nextPriceMax"`
+	UpdateQueued bool    `json:"updateQueued"`
+	// Active is the tickets giving access now: a round's tickets admit during the round after it.
+	// Null until the scan has reached the head once.
+	Active *FastFeedSeats `json:"active"`
+	// Recent is the newest sales, newest first.
+	Recent []TicketSale `json:"recent"`
 	// The totals cover every sale since the contract was deployed, null until the scan has reached the
 	// head once.
 	Totals *FastFeedTotals `json:"totals"`
@@ -91,6 +103,92 @@ type FastFeedTotals struct {
 	Buyers     uint64 `json:"buyers"`
 	Revenue    string `json:"revenue"`
 	DayRevenue string `json:"dayRevenue"`
+}
+
+// FastFeedSeats is the tickets of one round and how many addresses hold them.
+type FastFeedSeats struct {
+	Tickets uint64 `json:"tickets"`
+	Buyers  uint64 `json:"buyers"`
+}
+
+// TicketSale is one purchase. Wanted is what the buyer asked for, null until its log is read again.
+type TicketSale struct {
+	At       string  `json:"at"`
+	TxHash   string  `json:"txHash"`
+	LogIndex uint64  `json:"logIndex"`
+	Buyer    string  `json:"buyer"`
+	Round    uint64  `json:"round"`
+	Price    string  `json:"price"`
+	Tickets  uint64  `json:"tickets"`
+	Wanted   *uint64 `json:"wanted"`
+}
+
+// FastFeedSeries is the ticket history of a range. FastFeed is null on a chain without a ticket
+// contract and until its sales scan has reached the head once.
+type FastFeedSeries struct {
+	Range    string           `json:"range"`
+	FastFeed *FastFeedHistory `json:"fastFeed"`
+}
+
+// FastFeedHistory covers whole rounds, FirstRound through LastRound. Extended says the range held too
+// few rounds to chart, so it reaches further back.
+type FastFeedHistory struct {
+	Token        string        `json:"token"`
+	Decimals     int           `json:"decimals"`
+	FirstRound   uint64        `json:"firstRound"`
+	LastRound    uint64        `json:"lastRound"`
+	RoundSeconds uint64        `json:"roundSeconds"`
+	Extended     bool          `json:"extended"`
+	Points       []RoundPoint  `json:"points"`
+	Total        RoundTotals   `json:"total"`
+	TopBuyers    []TicketBuyer `json:"topBuyers"`
+	SeatCosts    []SeatCost    `json:"seatCosts"`
+	Recent       []TicketSale  `json:"recent"`
+}
+
+// RoundPoint is Rounds consecutive rounds, starting with Round at T. Every count is a sum over them, so
+// Buyers counts an address once a round. Prices are null when none of them had a sale.
+type RoundPoint struct {
+	Round    uint64  `json:"round"`
+	Rounds   uint64  `json:"rounds"`
+	T        int64   `json:"t"`
+	Tickets  uint64  `json:"tickets"`
+	Buyers   uint64  `json:"buyers"`
+	Renewed  uint64  `json:"renewed"`
+	PriceMin *string `json:"priceMin"`
+	PriceMax *string `json:"priceMax"`
+	Revenue  string  `json:"revenue"`
+}
+
+// RoundTotals sums the rounds of a history. Renewed is the tickets bought by holders of the round
+// before, up to the number they held. Wanted and Keys are null until every sale's log has been read again.
+type RoundTotals struct {
+	Rounds    uint64  `json:"rounds"`
+	Tickets   uint64  `json:"tickets"`
+	Revenue   string  `json:"revenue"`
+	Renewed   uint64  `json:"renewed"`
+	Buyers    uint64  `json:"buyers"`
+	NewBuyers uint64  `json:"newBuyers"`
+	Wanted    *uint64 `json:"wanted"`
+	Keys      *uint64 `json:"keys"`
+}
+
+// TicketBuyer is one address's purchases over a history.
+type TicketBuyer struct {
+	Address   string `json:"address"`
+	Tickets   uint64 `json:"tickets"`
+	Rounds    uint64 `json:"rounds"`
+	Spent     string `json:"spent"`
+	LastRound uint64 `json:"lastRound"`
+}
+
+// SeatCost is what one ticket in each of the last Rounds finished rounds cost. Priced counts the rounds
+// with a sale, the only ones whose price is known and summed.
+type SeatCost struct {
+	Seconds uint64 `json:"seconds"`
+	Rounds  uint64 `json:"rounds"`
+	Priced  uint64 `json:"priced"`
+	Cost    string `json:"cost"`
 }
 
 // BlockActivity is the part of a BlockPoint that comes from its transactions.

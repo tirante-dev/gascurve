@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { MOCK_NETWORKS } from "@/lib/mock/defs";
 import { MockWorld } from "@/lib/mock/world";
 import type { LiveSnapshot } from "@/types";
-import { FastFeedCard, PriorityFees } from "./PriorityFees";
+import { PriorityFees } from "./PriorityFees";
 
 const now = 1_797_534_000;
 const live = new MockWorld(MOCK_NETWORKS[0], now).snapshot(now);
@@ -18,33 +18,6 @@ describe("PriorityFees", () => {
     expect(screen.queryByText("Transactions, last hour")).toBeNull();
     // The ticket round has a page of its own now.
     expect(screen.queryByText("Revenue, last 24 h")).toBeNull();
-  });
-
-  it("shows the ticket round on its own card, with revenue over the page's range when it has one", () => {
-    const { unmount } = render(<FastFeedCard feed={live.fastFeed!} explorerUrl="https://x" inRange={{ phrase: "last 7 days", revenue: "2100000000000000", tickets: 3 }} />);
-    expect(screen.getByText("Revenue, last 7 days")).toBeTruthy();
-    expect(screen.getByText("3 tickets")).toBeTruthy();
-    expect(screen.queryByText("Revenue, last 24 h")).toBeNull();
-    expect(screen.getByText("Revenue, all time")).toBeTruthy();
-    unmount();
-    render(<FastFeedCard feed={live.fastFeed!} explorerUrl="https://x" />);
-    expect(screen.getByText("Revenue, last 24 h")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Ticket contract" })).toBeTruthy();
-  });
-
-  it("prices WETH tickets and revenue in dollars beside the token, and leaves any other token alone", () => {
-    const feed = { ...live.fastFeed!, token: "WETH", decimals: 18, price: "10000000000000000", totals: { tickets: 4, buyers: 2, revenue: "1000000000000000000", dayRevenue: "20000000000000000" } };
-    const ethUsd = { price: "3000", at: live.sampledAt, source: "test" };
-    const nowMs = Date.parse(live.sampledAt);
-    const { unmount } = render(<FastFeedCard feed={feed} quote={{ ethUsd, nowMs }} inRange={{ phrase: "last hour", revenue: "50000000000000000", tickets: 5 }} />);
-    // 0.01 WETH a ticket, 0.05 in range, 1 all time, at $3,000.
-    expect(screen.getByText("$30.00")).toBeTruthy();
-    expect(screen.getByText("$150.0")).toBeTruthy();
-    expect(screen.getByText("$3,000.0")).toBeTruthy();
-    expect(screen.getByText("5 tickets")).toBeTruthy();
-    unmount();
-    render(<FastFeedCard feed={{ ...feed, token: "USDC", decimals: 6 }} quote={{ ethUsd, nowMs }} />);
-    expect(screen.queryByText(/^\$/)).toBeNull();
   });
 
   it("draws nothing for an api without activity", () => {

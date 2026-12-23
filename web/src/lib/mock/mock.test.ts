@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/core";
 import { baseFeeFromExponent, constraintExponentBips, contributionsBips, step, toState } from "@/lib/pricer";
-import type { ActivitySeries, BatchSeries, BlockPoint, ConstraintsResponse, L1Series, LiveSnapshot, Network, OwnerAction, Series, ServerMessage, StatusResponse } from "@/types";
+import type { ActivitySeries, BatchSeries, BlockPoint, ConstraintsResponse, FastFeedSeries, L1Series, LiveSnapshot, Network, OwnerAction, Series, ServerMessage, StatusResponse } from "@/types";
 import { findMockDef, findMockWorld, MOCK_NETWORKS, MockWebSocket, mockNow, mockRequest, resetMockWorlds } from "./index";
 import { Demand, hash01, isoToUnix, MockWorld } from "./world";
 import { ROBINHOOD } from "./defs";
@@ -541,6 +541,8 @@ describe("mockRequest", () => {
     expect(activity.fastFeed?.points.length).toBeGreaterThan(0);
     expect((await mockRequest<ActivitySeries>("/networks/robinhood/activity")).range).toBe("24h");
     await expect(mockRequest("/networks/robinhood/activity", { range: "2h" })).rejects.toMatchObject({ status: 400 });
+    expect((await mockRequest<FastFeedSeries>("/networks/robinhood/fast-feed")).fastFeed!.points.length).toBeGreaterThan(20);
+    await expect(mockRequest("/networks/robinhood/fast-feed", { range: "2h" })).rejects.toMatchObject({ status: 400 });
     const status = await mockRequest<StatusResponse>("/status");
     expect(status.networks).toHaveLength(3);
     expect(status.version).toBe("0.0.0-mock");

@@ -2,10 +2,13 @@ package collector
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"math/big"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tirante-dev/gascurve/internal/activity"
 	"github.com/tirante-dev/gascurve/internal/db"
@@ -59,7 +62,7 @@ func TestTickCarriesActivity(t *testing.T) {
 	rpc.head = 1009
 	rpc.tickets = map[uint64][]nitro.TicketPurchase{1005: {
 		{Contract: strings.ToUpper(contract[2:]), BlockNumber: 1005, LogIndex: 1, Round: 7, Price: big.NewInt(1), Tickets: 99},
-		{Contract: contract, BlockNumber: 1005, LogIndex: 2, Buyer: "0xb", Round: 7, Price: big.NewInt(700), Tickets: 4},
+		{Contract: contract, BlockNumber: 1005, LogIndex: 2, Buyer: "0xb", Round: 7, Price: big.NewInt(700), Tickets: 4, Wanted: 6, KeyHash: "0xk"},
 	}}
 	rpc.mu.Unlock()
 	if err := f.Tick(ctx); err != nil {
@@ -82,6 +85,10 @@ func TestTickCarriesActivity(t *testing.T) {
 	if ff := snap.FastFeed; ff == nil || ff.RoundSold != 4 || ff.Price != "700" || ff.Token != "WETH" || ff.Totals == nil || ff.Totals.Revenue != "2800" || ff.Totals.Buyers != 1 {
 		t.Fatalf("fast feed: %+v %+v", ff, ff.Totals)
 	}
+	if ff := snap.FastFeed; ff.NextPrice == nil || *ff.NextPrice != "700" || ff.NextPriceMax == nil || *ff.NextPriceMax != "7218" || ff.HoldersEndAt != "2023-11-14T22:43:20Z" || ff.UpdateQueued ||
+		ff.Active == nil || ff.Active.Tickets != 0 || len(ff.Recent) != 1 || ff.Recent[0].Buyer != "0xb" || *ff.Recent[0].Wanted != 6 {
+		t.Fatalf("fast feed forecast: %+v", ff)
+	}
 	// Postgres refuses a notification of 8,000 bytes, which would fail the tick.
 	if size > 6_000 {
 		t.Fatalf("the tick payload is %d bytes", size)
@@ -101,6 +108,78 @@ func TestTickCarriesActivity(t *testing.T) {
 	}
 	if snap, _ := tickSnapshot(t, store); snap.Activity.Minute != nil || snap.Activity.Hour != nil || snap.Activity.HourSince != nil || len(snap.Activity.TopContracts) != 0 {
 		t.Fatalf("windows over an unknown block: %+v", snap.Activity)
+	}
+}
+
+// TestNotificationFits holds the largest payload a tick can carry under the 8,000 bytes Postgres allows.
+func TestNotificationFits(t *testing.T) {
+	wei, hash, addr := strings.Repeat("9", 26), "0x"+strings.Repeat("f", 64), "0x"+strings.Repeat("f", 40)
+	big64, version, now := uint64(1<<53), uint64(61), "2026-12-23T11:00:00Z"
+	window := &model.ActivityWindow{}
+	fillStrings(reflect.ValueOf(window).Elem(), wei)
+	snap := model.LiveSnapshot{ChainID: big64, SampledAt: now, ArbOSVersion: &version, ReplayFidelity: "unverified", EthUsd: &model.EthUsd{Price: "123456.78", At: now, Source: "coingecko"},
+		L1: &model.L1{}, Accounts: &model.Accounts{}, Activity: &model.Activity{Minute: window, Hour: window, HourSince: &now}, FastFeed: &model.FastFeed{}}
+	for range 6 {
+		snap.Constraints = append(snap.Constraints, model.Constraint{Target: big64, Window: big64, Backlog: big64, ExponentBips: 1 << 53})
+	}
+	for range liveContracts {
+		snap.Activity.TopContracts = append(snap.Activity.TopContracts, model.ContractActivity{})
+		last := &snap.Activity.TopContracts[len(snap.Activity.TopContracts)-1]
+		fillStrings(reflect.ValueOf(last).Elem(), wei)
+		last.Address = &addr
+	}
+	fillStrings(reflect.ValueOf(snap.L1).Elem(), wei)
+	fillStrings(reflect.ValueOf(snap.Accounts).Elem(), wei)
+	fillStrings(reflect.ValueOf(snap.FastFeed).Elem(), wei)
+	snap.FastFeed.Contract, snap.FastFeed.Active = addr, &model.FastFeedSeats{Tickets: big64, Buyers: big64}
+	snap.FastFeed.Totals = &model.FastFeedTotals{Tickets: big64, Buyers: big64, Revenue: wei, DayRevenue: wei}
+	for range liveSales {
+		snap.FastFeed.Recent = append(snap.FastFeed.Recent, model.TicketSale{At: now, TxHash: hash, LogIndex: 1000, Buyer: addr, Round: big64, Price: wei, Tickets: big64, Wanted: &big64})
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d bytes", len(raw))
+	if len(raw) > 7_500 {
+		t.Fatalf("the largest tick payload is %d bytes", len(raw))
+	}
+}
+
+// The slow loop wakes inside its interval to read the round after the one that ends in it.
+func TestSlowLoopReadsTheNextRound(t *testing.T) {
+	ctx := context.Background()
+	rpc := newFakeRPC(1000)
+	f := newTestFollower(t, rpc, dbtest.New())
+	var slept []time.Duration
+	f.sleep = func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil }
+	f.cfg.SlowInterval = time.Minute
+	wait := func(untilEnd time.Duration) int {
+		t.Helper()
+		slept = nil
+		f.fastFeed.round = &nitro.FastFeedRound{Number: 6, End: uint64(f.now().Add(untilEnd).Unix())}
+		before := rpc.calledTimes("FastFeedRound")
+		if err := f.waitSlow(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return rpc.calledTimes("FastFeedRound") - before
+	}
+	if n := wait(20 * time.Second); n != 1 || f.fastFeed.round.Number != 7 || len(slept) != 2 || slept[0] <= 20*time.Second || slept[0]+slept[1] != time.Minute {
+		t.Fatalf("%d reads, round %d, slept %v", n, f.fastFeed.round.Number, slept)
+	}
+	for _, untilEnd := range []time.Duration{time.Hour, -time.Hour} {
+		if n := wait(untilEnd); n != 0 || len(slept) != 1 || slept[0] != time.Minute {
+			t.Fatalf("a round ending in %s: %d reads, slept %v", untilEnd, n, slept)
+		}
+	}
+	rpc.errs["FastFeedRound"] = errRPC
+	if n := wait(20 * time.Second); n != 1 || f.fastFeed.round.Number != 6 || len(slept) != 2 {
+		t.Fatalf("a failed read: %d reads, round %d, slept %v", n, f.fastFeed.round.Number, slept)
+	}
+	f.sleep = func(context.Context, time.Duration) error { return context.Canceled }
+	f.fastFeed.round.End = uint64(f.now().Add(20 * time.Second).Unix())
+	if err := f.waitSlow(ctx); err == nil {
+		t.Fatal("a canceled wait went on")
 	}
 }
 
@@ -145,7 +224,7 @@ func TestTicketScan(t *testing.T) {
 		t.Fatalf("second turn: %d purchases, scanned %t", len(store.TicketRows), f.fastFeed.scanned)
 	}
 	for _, r := range store.TicketRows {
-		if r.TS.Unix() <= 0 || r.Tickets != 2 {
+		if r.TS.Unix() <= 0 || r.Tickets != 2 || r.Wanted.Int64 != 2 || !r.KeyHash.Valid {
 			t.Fatalf("purchase: %+v", r)
 		}
 	}
@@ -154,6 +233,45 @@ func TestTicketScan(t *testing.T) {
 		t.Fatalf("a scan at the head read logs again: %v", err)
 	}
 
+	// Sales stored before orders were kept are completed without hiding the totals, or a header call each.
+	forget := func() {
+		for k, r := range store.TicketRows {
+			r.Wanted, r.KeyHash = sql.NullInt64{}, sql.NullString{}
+			store.TicketRows[k] = r
+		}
+		f.ticketsReread = 0
+	}
+	forget()
+	headers := rpc.calledTimes("HeaderByNumber")
+	if err := f.scanFastFeed(ctx); err != nil || rpc.calledTimes("HeaderByNumber") != headers || rpc.calledTimes("TicketLogs") != calls+2 {
+		t.Fatalf("completing read %d headers and %d chunks: %v", rpc.calledTimes("HeaderByNumber")-headers, rpc.calledTimes("TicketLogs")-calls, err)
+	}
+	for _, r := range store.TicketRows {
+		if r.Wanted.Int64 != 2 || !r.KeyHash.Valid {
+			t.Fatalf("not completed: %+v", r)
+		}
+	}
+	// Logs that no longer hold a sale are read once, not on every turn.
+	forget()
+	logs := rpc.ticketLogs
+	rpc.ticketLogs = nil
+	for range 2 {
+		if err := f.scanFastFeed(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := rpc.calledTimes("TicketLogs"); n != calls+4 {
+		t.Fatalf("missing sales were looked for %d times", n-calls-2)
+	}
+	rpc.ticketLogs = logs
+	for _, method := range []string{"TicketTimes", "IncompleteTicket", "InsertTicketPurchases"} {
+		forget()
+		store.SetFailure(method, true)
+		if err := f.scanFastFeed(ctx); err == nil {
+			t.Fatalf("a failing %s was swallowed", method)
+		}
+		store.SetFailure(method, false)
+	}
 	if err := store.SetState(ctx, 4663, db.StateFastFeedCursor, "x"); err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +314,25 @@ func TestRepairFillsActivity(t *testing.T) {
 	for _, r := range rows {
 		if got := store.BlockRows[4663][r.Number]; got.Activity.Record == nil || got.Activity.Txs != 6 {
 			t.Fatalf("block %d was not repaired: %+v", r.Number, got.Activity)
+		}
+	}
+}
+
+// fillStrings sets every string of a struct and what it points to, and every number to a long one.
+func fillStrings(v reflect.Value, s string) {
+	for i := range v.NumField() {
+		fld := v.Field(i)
+		if fld.Kind() == reflect.Pointer {
+			fld.Set(reflect.New(fld.Type().Elem()))
+			fld = fld.Elem()
+		}
+		switch {
+		case fld.Kind() == reflect.String:
+			fld.SetString(s)
+		case fld.CanUint():
+			fld.SetUint(1 << 53)
+		case fld.Kind() == reflect.Struct:
+			fillStrings(fld, s)
 		}
 	}
 }

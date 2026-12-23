@@ -3,6 +3,7 @@ package nitro
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/big"
 )
 
@@ -17,6 +18,11 @@ const (
 	SigTicketsSoldThisRound  = "ticketsSoldThisRound()"
 	SigTargetTicketsPerRound = "targetTicketsPerRound()"
 	SigMaxTicketsPerRound    = "maxTicketsPerRound()"
+	SigExcessTicketsSold     = "excessTicketsSold()"
+	SigMinimumPrice          = "minimumPrice()"
+	SigPriceUpdateFraction   = "priceUpdateFraction()"
+	SigGrandfatherPeriodEnd  = "grandfatherPeriodEnd()"
+	SigIsAdminUpdateQueued   = "isAdminUpdateQueued()"
 )
 
 // FastFeedContract is a chain's ticket contract. FirstBlock is at or before its first event.
@@ -48,6 +54,9 @@ type TicketPurchase struct {
 	Round       uint64
 	Price       *big.Int
 	Tickets     uint64
+	// Wanted is what the buyer asked for: the contract fills an order only up to the round's cap.
+	Wanted  uint64
+	KeyHash string
 }
 
 // DecodeTicketPurchase decodes a TicketsPurchased log.
@@ -55,7 +64,7 @@ func DecodeTicketPurchase(l Log) (*TicketPurchase, error) {
 	if len(l.Topics) != 4 || l.Topics[0] != ticketsPurchasedTopic {
 		return nil, fmt.Errorf("log %s/%d: not a TicketsPurchased event", l.TxHash, l.LogIndex)
 	}
-	p := &TicketPurchase{Contract: l.Address, BlockNumber: l.BlockNumber, Timestamp: l.BlockTimestamp, TxHash: l.TxHash, LogIndex: l.LogIndex}
+	p := &TicketPurchase{Contract: l.Address, BlockNumber: l.BlockNumber, Timestamp: l.BlockTimestamp, TxHash: l.TxHash, LogIndex: l.LogIndex, KeyHash: l.Topics[3]}
 	var err error
 	if p.Buyer, err = wordAddress(mustDecode(l.Topics[1]), 0); err != nil {
 		return nil, fmt.Errorf("log %s/%d buyer: %w", l.TxHash, l.LogIndex, err)
@@ -68,6 +77,15 @@ func DecodeTicketPurchase(l Log) (*TicketPurchase, error) {
 	}
 	if p.Tickets, err = wordUint64(l.Data, 1); err != nil {
 		return nil, fmt.Errorf("log %s/%d tickets: %w", l.TxHash, l.LogIndex, err)
+	}
+	wanted, err := wordBig(l.Data, 2)
+	if err != nil {
+		return nil, fmt.Errorf("log %s/%d tickets wanted: %w", l.TxHash, l.LogIndex, err)
+	}
+	// The buyer chooses this number, and the largest uint256 is a natural way to ask for all there are.
+	p.Wanted = math.MaxUint64
+	if wanted.IsUint64() {
+		p.Wanted = wanted.Uint64()
 	}
 	return p, nil
 }
@@ -86,11 +104,53 @@ type FastFeedRound struct {
 	Sold     uint64
 	Target   uint64
 	Max      uint64
+	// Excess is the tickets sold above target by earlier rounds, which sets this round's price.
+	Excess         uint64
+	MinPrice       *big.Int
+	UpdateFraction uint64
+	// HoldersEnd is when anyone may buy: until then only the previous round's holders can.
+	HoldersEnd uint64
+	// Queued says the owner has changed the sale's parameters from the next round on.
+	Queued bool
 }
 
-// FastFeedRound reads the round in progress from a ticket contract.
-func (c *Client) FastFeedRound(ctx context.Context, contract string) (*FastFeedRound, error) {
+// maxTicketPrice is the contract's cap, the largest uint72.
+var maxTicketPrice = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 72), big.NewInt(1))
+
+// NextPrice is what the next round charges if this one ends with sold tickets, by the contract's own
+// EIP-4844 rule. It is nil while a parameter change is queued, whose effect is not known here.
+func (r *FastFeedRound) NextPrice(sold uint64) *big.Int {
+	if r.Queued || r.UpdateFraction == 0 || r.MinPrice == nil {
+		return nil
+	}
+	excess := uint64(0)
+	if total := r.Excess + sold; total > r.Target {
+		excess = total - r.Target
+	}
+	return fakeExponential(r.MinPrice, excess, r.UpdateFraction)
+}
+
+// fakeExponential is EIP-4844's integer approximation of factor * e^(num/den), capped at maxTicketPrice.
+func fakeExponential(factor *big.Int, num, den uint64) *big.Int {
+	n, d := new(big.Int).SetUint64(num), new(big.Int).SetUint64(den)
+	limit := new(big.Int).Mul(maxTicketPrice, d)
+	sum, term := new(big.Int), new(big.Int).Mul(factor, d)
+	for i := int64(1); term.Sign() > 0; i++ {
+		sum.Add(sum, term)
+		if sum.Cmp(limit) >= 0 {
+			return new(big.Int).Set(maxTicketPrice)
+		}
+		term.Mul(term, n)
+		term.Div(term, new(big.Int).Mul(d, big.NewInt(i)))
+	}
+	return sum.Div(sum, d)
+}
+
+// FastFeedRound reads the round in progress at a block from a ticket contract. The block is pinned because
+// a paced endpoint splits the calls, and a round ending between them would mix two rounds.
+func (c *Client) FastFeedRound(ctx context.Context, contract string, block uint64) (*FastFeedRound, error) {
 	out := &FastFeedRound{}
+	var queued uint64
 	fields := []struct {
 		sig string
 		dst *uint64
@@ -101,25 +161,41 @@ func (c *Client) FastFeedRound(ctx context.Context, contract string) (*FastFeedR
 		{SigTicketsSoldThisRound, &out.Sold},
 		{SigTargetTicketsPerRound, &out.Target},
 		{SigMaxTicketsPerRound, &out.Max},
+		{SigExcessTicketsSold, &out.Excess},
+		{SigPriceUpdateFraction, &out.UpdateFraction},
+		{SigGrandfatherPeriodEnd, &out.HoldersEnd},
+		{SigIsAdminUpdateQueued, &queued},
 	}
-	reqs := make([]Request, 0, len(fields)+1)
-	reqs = append(reqs, SelectorCall(contract, SigCurrentPrice))
+	prices := []struct {
+		sig string
+		dst **big.Int
+	}{
+		{SigCurrentPrice, &out.Price},
+		{SigMinimumPrice, &out.MinPrice},
+	}
+	tag := blockTag(block)
+	reqs := make([]Request, 0, len(fields)+len(prices))
+	for _, price := range prices {
+		reqs = append(reqs, SelectorCallAt(contract, price.sig, tag))
+	}
 	for _, field := range fields {
-		reqs = append(reqs, SelectorCall(contract, field.sig))
+		reqs = append(reqs, SelectorCallAt(contract, field.sig, tag))
 	}
 	results, err := c.chunk(ctx, reqs)
 	if err != nil {
 		return nil, err
 	}
-	data, err := callBytes(results[0])
-	if err == nil {
-		out.Price, err = wordBig(data, 0)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", SigCurrentPrice, err)
+	for i, price := range prices {
+		data, err := callBytes(results[i])
+		if err == nil {
+			*price.dst, err = wordBig(data, 0)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", price.sig, err)
+		}
 	}
 	for i, field := range fields {
-		data, err := callBytes(results[i+1])
+		data, err := callBytes(results[len(prices)+i])
 		if err == nil {
 			*field.dst, err = wordUint64(data, 0)
 		}
@@ -127,6 +203,7 @@ func (c *Client) FastFeedRound(ctx context.Context, contract string) (*FastFeedR
 			return nil, fmt.Errorf("%s: %w", field.sig, err)
 		}
 	}
+	out.Queued = queued != 0
 	return out, nil
 }
 

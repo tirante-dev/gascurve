@@ -1,4 +1,4 @@
-import type { ActivitySeries, TicketSeries } from "@/types";
+import type { ActivityRange, ActivitySeries } from "@/types";
 import { formatPercent, toBigInt, weiToEthNumber, weiToGweiNumber } from "@/utils/format";
 
 /**
@@ -57,43 +57,11 @@ export function hasTipPrices(rows: readonly TipRow[]): boolean {
   return rows.some((r) => r.p50 !== null || r.p90 !== null);
 }
 
-/** A raw token amount as a number of whole tokens. Precise enough to draw, never to sum for display. */
-export function tokenNumber(raw: string, decimals: number): number {
-  const v = toBigInt(raw);
-  const unit = 10n ** BigInt(decimals);
-  return Number(v / unit) + Number(v % unit) / Number(unit);
-}
+const RANGE_PHRASES: Record<ActivityRange, string> = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", all: "all indexed history" };
 
-/** One step of the Fast Feed chart, in whole tokens. Prices are null in a step with no sale. */
-export type FeedRow = { t: number; tickets: number; buyers: number; priceMin: number | null; priceMax: number | null; revenue: number };
-
-/**
- * A row for every step of the range, zero where nothing sold: the api leaves those steps out, and a
- * stepped area would otherwise carry the last sale across them.
- */
-export function feedRows(feed: TicketSeries, start: number, end: number, step: number): FeedRow[] {
-  const sold = new Map(feed.points.map((p) => [p.t, p]));
-  const rows: FeedRow[] = [];
-  for (let t = Math.floor(start / step) * step; t < end; t += step) {
-    const p = sold.get(t);
-    rows.push(
-      p === undefined
-        ? { t, tickets: 0, buyers: 0, priceMin: null, priceMax: null, revenue: 0 }
-        : { t, tickets: p.tickets, buyers: p.buyers, priceMin: tokenNumber(p.priceMin, feed.decimals), priceMax: tokenNumber(p.priceMax, feed.decimals), revenue: tokenNumber(p.revenue, feed.decimals) },
-    );
-  }
-  return rows;
-}
-
-/** Revenue and tickets over the range, summed exactly in the token's smallest unit. */
-export function feedTotals(feed: TicketSeries): { revenue: string; tickets: number } {
-  let revenue = 0n;
-  let tickets = 0;
-  for (const p of feed.points) {
-    revenue += toBigInt(p.revenue);
-    tickets += p.tickets;
-  }
-  return { revenue: revenue.toString(), tickets };
+/** A range as a heading says it: "last 7 days", "all indexed history". */
+export function rangePhrase(range: ActivityRange): string {
+  return RANGE_PHRASES[range];
 }
 
 /**
