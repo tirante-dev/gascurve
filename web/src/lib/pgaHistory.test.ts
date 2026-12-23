@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MOCK_NETWORKS } from "@/lib/mock/defs";
 import { MockWorld } from "@/lib/mock/world";
 import type { ActivitySeries, ActivityWindow } from "@/types";
-import { coverageNote, feedRows, feedTotals, hasTipPrices, timeTicks, tipRows, tokenNumber } from "./pgaHistory";
+import { coverageNote, hasTipPrices, rangePhrase, timeTicks, tipRows } from "./pgaHistory";
 
 const now = 1_797_534_000;
 const world = new MockWorld(MOCK_NETWORKS[0], now);
@@ -40,23 +40,6 @@ describe("tipRows", () => {
     expect(row.p50).toBeNull();
     expect(row.p90).toBeNull();
     expect(row.tipped).toBe(0);
-  });
-});
-
-describe("Fast Feed rows", () => {
-  const feed = { token: "USDG", decimals: 6, points: [{ t: 0, tickets: 3, buyers: 2, revenue: "53000000", priceMin: "17000000", priceMax: "19500000" }, { t: 1, tickets: 1, buyers: 1, revenue: "21000000", priceMin: "21000000", priceMax: "21000000" }] };
-
-  it("converts token amounts to whole tokens for drawing", () => {
-    const rows = feedRows(feed, 0, 3, 1);
-    expect(rows[0]).toEqual({ t: 0, tickets: 3, buyers: 2, priceMin: 17, priceMax: 19.5, revenue: 53 });
-    expect(rows[2]).toEqual({ t: 2, tickets: 0, buyers: 0, priceMin: null, priceMax: null, revenue: 0 });
-    expect(rows).toHaveLength(3);
-    expect(tokenNumber("1500000000000000000", 18)).toBe(1.5);
-  });
-
-  it("sums revenue exactly", () => {
-    expect(feedTotals(feed)).toEqual({ revenue: "74000000", tickets: 4 });
-    expect(feedTotals({ ...feed, points: [] })).toEqual({ revenue: "0", tickets: 0 });
   });
 });
 
@@ -107,5 +90,12 @@ describe("timeTicks", () => {
 
   it("falls back to the widest step for a very long span", () => {
     expect(timeTicks(0, 10_000 * 86_400).length).toBeGreaterThan(6);
+  });
+});
+
+describe("rangePhrase", () => {
+  it("names every range in plain words", () => {
+    expect(rangePhrase("1h")).toBe("last hour");
+    expect(rangePhrase("all")).toBe("all indexed history");
   });
 });

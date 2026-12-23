@@ -118,7 +118,7 @@ func newFakeRPC(head uint64) *fakeRPC {
 		txCount:    func(uint64) int { return 3 },
 		posterGas:  func(uint64) uint64 { return 0 },
 		activity:   func(uint64) *activity.Record { return activity.New() },
-		round:      &nitro.FastFeedRound{Number: 7, Price: big.NewInt(700), End: 1_700_003_600, Duration: 3600, Sold: 1, Target: 25, Max: 200},
+		round:      &nitro.FastFeedRound{Number: 7, Price: big.NewInt(700), End: 1_700_003_600, Duration: 3600, Sold: 1, Target: 25, Max: 200, Excess: 21, MinPrice: big.NewInt(700), UpdateFraction: 84, HoldersEnd: 1_700_001_800},
 		sampledAt:  baseTime,
 	}
 }
@@ -349,11 +349,14 @@ func (f *fakeRPC) CollectsTips(context.Context) (bool, error) {
 	return f.collectTips, err
 }
 
-func (f *fakeRPC) FastFeedRound(context.Context, string) (*nitro.FastFeedRound, error) {
+func (f *fakeRPC) FastFeedRound(context.Context, string, uint64) (*nitro.FastFeedRound, error) {
 	if err := f.fail("FastFeedRound"); err != nil {
 		return nil, err
 	}
-	return f.round, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	round := *f.round
+	return &round, nil
 }
 
 func (f *fakeRPC) TicketLogs(_ context.Context, _ string, from, to uint64) ([]nitro.Log, error) {

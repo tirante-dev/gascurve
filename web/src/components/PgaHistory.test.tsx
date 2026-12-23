@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MOCK_NETWORKS } from "@/lib/mock/defs";
 import { MockWorld } from "@/lib/mock/world";
 import type { ActivityRange, ActivitySeries } from "@/types";
-import { FeedCard, formatStep, gweiTick, PgaHistory, rangePhrase } from "./PgaHistory";
+import { formatStep, gweiTick, PgaHistory } from "./PgaHistory";
 
 const now = 1_797_534_000;
 const world = new MockWorld(MOCK_NETWORKS[1], now);
@@ -49,19 +49,6 @@ describe("PgaHistory", () => {
     state.mockReturnValue(loaded(null, "timed out"));
     view.rerender(<PgaHistory network="arbitrum-one" range="90d" collectTips ethUsd={null} nowMs={now * 1000} />);
     expect(screen.getByText(/Could not load tip history: timed out/)).toBeTruthy();
-  });
-
-  it("names every range in plain words", () => {
-    expect(rangePhrase("1h")).toBe("last hour");
-    expect(rangePhrase("all")).toBe("all indexed history");
-  });
-
-  it("draws ticket sales, and says when none sold", () => {
-    const series = world.activitySeries("90d", now);
-    render(<FeedCard series={series} feed={series.fastFeed!} />);
-    expect(screen.getByText("Fast Feed tickets, last 90 days")).toBeTruthy();
-    render(<FeedCard series={series} feed={{ token: "USDG", decimals: 6, points: [] }} />);
-    expect(screen.getByText("No tickets were sold in this range.")).toBeTruthy();
   });
 
   it("draws nothing for a network that has never answered", () => {

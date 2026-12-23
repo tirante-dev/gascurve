@@ -128,7 +128,7 @@ batch_reports       (chain_id, block_number, batch_number, batch_ts, poster, cal
                      report_version, arbos_version, per_batch_gas_charge, parent_gas_floor_per_token,
                      cost_calculation_version, attributed_gas_spent BIGINT, attributed_wei_spent NUMERIC,
                      PK(chain_id, block_number))
-fast_feed_purchases (chain_id, block_number, log_index, tx_hash, ts, buyer, round, price NUMERIC, tickets, PK(chain_id, block_number, log_index))   -- permanent; price is per ticket, in the token's smallest unit
+fast_feed_purchases (chain_id, block_number, log_index, tx_hash, ts, buyer, round, price NUMERIC, tickets, wanted, key_hash, PK(chain_id, block_number, log_index))   -- permanent; wanted is what the order asked for and key_hash the API key it was for, both NULL on a row stored before migration 10 until the collector reads its log again; price is per ticket, in the token's smallest unit
 missing_ranges      (chain_id, from_block, to_block, detected_at, lifecycle /* pending|retrying|blocked */, reason,
                      cursor, replay_state JSONB, folded, retry_count, last_attempt_at, next_retry_at, last_error,
                      predecessor_at, successor_at, cursor_at, created_at, updated_at, PK(chain_id, from_block))
@@ -218,6 +218,10 @@ Records are large next to the other columns (a few hundred bytes a block, a few 
 
 Each tick merges the blocks of the 60 s ending at the head and the last hour of 1m buckets into the snapshot's `activity`. The slow loop reads `getCollectTips` and the Fast Feed round before its scans, because a first run spends many minutes in those. Fast Feed sales are recorded from the receipts of each live block, and a log scan with its own cursor covers history and skipped blocks. `totals` stays null until that scan has reached the head. The sequencer contracts are listed in `internal/nitro/fastfeed.go`, each with the block it was deployed at, and the scan starts there: Fast Feed history is complete on any chain from its first sale.
 
+**Fast Feed rounds.** A round's tickets give access during the next round, so the seats in use are the previous round's sales. The slow loop reads the round in one batch, pinned to one block, and wakes from its wait 5 s after the round ends to read the next one, because most tickets sell in a round's first minutes. The price is EIP-4844's: `minimumPrice * e^(excess / priceUpdateFraction)`, where `excess` grows by the tickets sold above target each round and never goes below zero. `nextPrice` applies the contract's own integer approximation to the round's sales so far, so it is exact if nothing more sells. It is null while `isAdminUpdateQueued()`, since a queued change can replace every input.
+
+Once the sales scan has reached the head, the slow loop also reads again the logs of purchases with `wanted` NULL, oldest first. Totals and history stay up meanwhile, with `wanted` and `keys` null over any range that still holds one.
+
 **Activity backfill.** Activity is only as old as the receipts that were folded when a block was stored. Buckets the backfill builds get it, because the backfill fetches receipts with headers, but buckets that were written live before activity existed, and whose block rows are now pruned, keep a NULL `activity` that neither the receipt repair (rows only) nor `history_epoch` (backfill-era buckets only) reaches. The activity backfill fills them. It runs in the history loop only once the backfill reports done, works below `prune_frontier` (above it the receipt repair owns the rows), and walks newest hour first so recent history becomes complete first. For each hour holding a NULL bucket it re-reads that hour's headers and receipts, newest block first, linking every batch to the one above it by parent hash, then writes the 1m, 15m and 1h records together under the generation lock. A bucket is filled only where the blocks read match its stored `blocks` count, so a reorg, a paced gap or a block whose receipts lack a field leaves it NULL rather than low, and only where `activity IS NULL`, so it never overwrites live data. 1m buckets past `sample_retention` are not filled, since prune would clear them. An endpoint error or a 429 is waited out, never counted against the hour, because the cursor does not come back to an hour it has passed. Any other failed batch is narrowed to single blocks, so a bad block costs only its own hour; a lone block that fails three times, or an hour whose batches fail to link three times, is passed over and logged. Once an hour's count is in, a single block below it confirms the hour is over, and block 0, which nothing stores, is never read.
 
 The cursor (`activity_backfill`) records the frontier it was started at, cut to its hour (`top`), the hour it has reached (`below`) and the frontier of the previous pass (`floor`). When prune moves the frontier into a new hour, a finished cursor reopens to fill only the hours between the old and new top, so an hour left unknown is not read again as the frontier creeps through the one above it. A chain's whole pruned live band costs the same two calls per block as the backfill did: on an unmetered archive node at ~70 blocks/s, Arbitrum One's band (blocks 503M to 534M, which holds every block since tips were enabled at 508,190,474) is about five days. Progress is in `/status` as `activityBackfill`, the raw cursor JSON.
@@ -237,6 +241,7 @@ Conventions: JSON, `Cache-Control` set per endpoint, CORS from `server.cors_orig
 | `GET /networks/{network}/blocks?limit=120` | `BlockPoint[]` newest first, max 1000 |
 | `GET /networks/{network}/series?range=1h\|24h\|7d\|30d\|90d\|all` | `Series` (see below) |
 | `GET /networks/{network}/activity?range=1h\|24h\|7d\|30d\|90d\|all` | `ActivitySeries` (see below): tips, transactions and Fast Feed sales over the range, default `24h`. 1h reads 1m buckets, 24h 15m buckets, and 7d, 30d, 90d and all read 1h buckets merged into 1h, 6h, 24h and 24h steps. `all` starts at the step holding the first 1h bucket with blocks (start equals end before there is one) and widens its step to 7 days, aligned to the unix epoch, once the span passes 2000 days. A long range is read in parts of about 2000 buckets, each a whole number of steps, so no read holds more records than a 90d one. Fast Feed sales use the same start and step. Cached like `/series`: 5 s at 1h, the history TTL otherwise |
+| `GET /networks/{network}/fast-feed?range=1h\|24h\|7d\|30d\|90d\|all` | `FastFeedSeries` (see below): ticket sales by whole round over the range, default `24h`, with the buyers and what a seat cost. Always reaches back at least 24 rounds where there were that many. Past 720 rounds, consecutive rounds are folded into one point. Cached 5 s up to `7d` and 60 s past it, since every range ends with the round still selling |
 | `GET /networks/{network}/constraints` | `{ current: ConstraintSet \| null, history: ConstraintSet[] }` (`null` whenever the latest state sample's model is not `constraints`, or before any set is known; `history` is still returned) |
 | `GET /networks/{network}/owner-actions` | `OwnerAction[]` newest first |
 | `GET /networks/{network}/batches?range=…` | `BatchSeries` (ArbOS-attributed batch-posting cost per bucket, not Ethereum receipt totals, plus batch cadence) |
@@ -301,8 +306,14 @@ type FastFeed = {                          // amounts in the token's smallest un
   contract: string; token: string; decimals: number;
   round: number; roundEndAt: string; roundSeconds: number; price: string;
   roundSold: number; roundTarget: number; roundMax: number;
+  holdersEndAt: string;                    // before this only the previous round's holders can buy, up to what they held
+  nextPrice: string | null; nextPriceMax: string | null;   // the next round's price if nothing more sells, and if this one sells out. Null while the owner has a change queued
+  updateQueued: boolean;
+  active: { tickets: number; buyers: number } | null;      // seats in use now: the previous round's sales. Null with totals
+  recent: TicketSale[];                    // the newest 4 sales, newest first: few, because a tick has to fit a notification
   totals: { tickets: number; buyers: number; revenue: string; dayRevenue: string } | null;   // null until the sales history has been read up to the head
 }
+type TicketSale = { at: string; txHash: string; logIndex: number; buyer: string; round: number; price: string; tickets: number; wanted: number | null }   // wanted above tickets is an order the cap cut short; it is reported as at most roundMax, since a buyer can ask for any number
 type Account = { address: string; balance: string }
 
 type BlockPoint = {
@@ -351,6 +362,19 @@ type ActivitySeries = {
   fastFeed: { token: string; decimals: number; points: { t: number; tickets: number; buyers: number; revenue: string; priceMin: string; priceMax: string }[] } | null;  // sales per step, from fast_feed_tickets; steps without a sale are omitted. Null on a chain without a ticket contract, and until the collector's sales scan has reached the head once (its `totals` are set), since the recorded sales are only a prefix before then
 }
 
+type FastFeedSeries = {
+  range: string;
+  fastFeed: {                              // null under the same conditions as ActivitySeries.fastFeed
+    token: string; decimals: number; firstRound: number; lastRound: number; roundSeconds: number;
+    extended: boolean;                     // the range held fewer than 24 rounds, so the history reaches further back than it
+    points: { round: number; rounds: number; t: number; tickets: number; buyers: number; renewed: number; priceMin: string | null; priceMax: string | null; revenue: string }[];  // rounds consecutive rounds from round, each count a sum over them; a round without a sale is present with null prices
+    total: { rounds: number; tickets: number; revenue: string; renewed: number; buyers: number; newBuyers: number; wanted: number | null; keys: number | null };  // renewed: tickets bought by an address up to the number it bought the round before. newBuyers never bought before firstRound. wanted and keys are null until every sale counted has been read again (see fast_feed_purchases)
+    topBuyers: { address: string; tickets: number; rounds: number; spent: string; lastRound: number }[];  // up to 10, by tickets
+    seatCosts: { seconds: number; rounds: number; priced: number; cost: string }[];  // one ticket in each finished round of the last 24 h, 7 d and 30 d, whatever the range; cost sums the priced rounds, those with a sale. A window shorter than a round, or longer than the sale has run, is left out
+    recent: TicketSale[];                  // the newest 20
+  } | null;
+}
+
 type OwnerAction = {
   block: number; at: string; txHash: string; method: string; selector: string;
   args: Record<string, unknown>;           // decoded when the selector is known, else { raw: '0x…' }. setGasPricingConstraints: { constraints: [{ gasTargetPerSecond, adjustmentWindowSeconds, startingBacklog }] }; setMinimumL2BaseFee: { priceInWei: string }
@@ -393,8 +417,8 @@ src/components/          NetworkShell (one socket, the shared range, tabs and st
                          plus median tip on the gauge, drill-down tiles), NetworkPages (base fee, priority fees, Fast Feed, fee flows),
                          PageHeader, LiveHero (live figures plus the base fee chart at the shared range), ConstraintCards,
                          PricerEquation, HowItWorks (Explainer + TaylorChart), PriorityFees (live tips and activity, from the
-                         tick and the block ring), FastFeedCard, PgaHistory (tips, tip price, top contracts and Fast Feed sales at the
-                         shared range, from /activity), HistoryTabs,
+                         tick and the block ring), FastFeed (the round, latest sales, rounds, buyers and seat cost, from the tick
+                         and /fast-feed), PgaHistory (tips, tip price and top contracts at the shared range, from /activity), HistoryTabs,
                          SeriesCharts (constraint-level history), FeeFlows, L1Section, OwnerActionTimeline, NetworkSwitcher, DataFooter
 src/hooks/               useLive (WS + fallback), useSmoothedLive (250 ms render cadence, tweened values, one rAF loop), useSeries, useNetwork
 src/lib/api/             core.ts (fetch with timeout and retry), networks.ts, series.ts, activity.ts, live.ts, ws.ts

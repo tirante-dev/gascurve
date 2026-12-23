@@ -33,7 +33,7 @@ Non-goals: wallet integration, per-transaction fee estimation UI, anything needi
 | Live constraints | `[60 M gas/s, 15 s]` and `[40 M gas/s, 86 400 s]` | `getGasPricingConstraints` |
 | Legacy params (dormant) | speed limit 7 M, inertia 102, tolerance 10, `getGasBacklog()` = 0 | precompile |
 | Tips | `getCollectTips()` = true since block 140,470,121 (2026-12-17 17:08:04 UTC), false before it; `eth_maxPriorityFeePerGas` = 0 either way; see 3.1.1 | precompile, OwnerActs |
-| Fast Feed | ticket contract `0x4f3de96f…1655`, sold in WETH, one-hour rounds, target 25 and at most 200 tickets a round | contract calls, `TicketsPurchased` logs |
+| Fast Feed | ticket contract `0x4f3de96f…1655`, sold in WETH, one-hour rounds, target 25 and at most 200 tickets a round; see 3.1.2 | contract calls, `TicketsPurchased` logs |
 | L1 price per unit | ~0.0024 gwei (`getL1BaseFeeEstimate` = 2,369,608 wei); receipt `gasUsedForL1` remains the authoritative poster-gas charge | precompile, receipt |
 | Fee accounts | infra (floor part): `0x5a2B80a9…9BE7` (402 ETH); network (congestion part): `0xbC5C3a7A…F067` (10,706 ETH); L1 reward: `0x8F516B99…82ea`; batch posters: sequencer alias + `0xDaa52608…87F4` | `ArbOwnerPublic`, `ArbAggregator`, `eth_getBalance` |
 | Chain owner | `0x2A153c6A…5C09` (single owner) | `getAllChainOwners` |
@@ -77,6 +77,12 @@ A chain owner turns tips on with `ArbOwner.setCollectTips(true)` (selector `0xa8
 | Arbitrum Sepolia | 2026-09-18 | 310,279,549 |
 
 The sequencer gathers transactions for a fraction of a second and orders each such round by tip; a block can hold more than one round. Robinhood blocks with more than one transaction were tip-sorted in all 28 sampled; Arbitrum One blocks were not, because one block spans several rounds. The waiting transactions are private, so a losing bid is never visible: every figure describes transactions that landed.
+
+#### 3.1.2 Fast Feed tickets
+
+Fast Feed is early access to the sequencer's transaction stream, sold as tickets by a contract (`OffchainLabs/feed-ticket-contracts`). A ticket bought in round N gives one connection during round N+1. For the first part of a round (`grandfatherPeriodEnd()`, half of it on every deployment) only holders from the round before can buy, up to the number they held.
+
+The price follows EIP-4844: `minimumPrice * e^(excess / priceUpdateFraction)`, with `excess = max(0, excess + sold - target)` at each round's end. Replayed over 160 consecutive Robinhood Chain rounds (2026-12-16 to 2026-12-23), it reproduced every price charged. An order larger than what the round has left is filled in part, and `TicketsPurchased` records both what was wanted and what was sold; an order refused outright leaves no event. Changes by the owner are queued and apply from the next round (`isAdminUpdateQueued()`).
 
 ### 3.2 Multi-constraint pricer (the core on constraint-model networks)
 
@@ -158,7 +164,7 @@ Every network has five pages under one shell: a tab bar, one range control (`Liv
    - History: base fee (log scale) with floor line, stacked per-constraint contribution to `x`, gas/s vs. each target, backlog per constraint, and owner actions as markers. A zoom brush shares the x-axis across the group.
    - Owner actions: the decoded timeline.
 3. **Priority fees** (`/{network}/priority-fees`): the live bid ladder, tips per block, the last hour's transactions and top contracts, then tip history at the shared range.
-4. **Fast Feed** (`/{network}/fast-feed`, only on a chain that has one): the current ticket round, then ticket sales at the shared range.
+4. **Fast Feed** (`/{network}/fast-feed`, only on a chain that has one): the round selling now (who can buy, what the next round will cost, seats in use, latest sales), then price and sales round by round, buyers and renewals at the shared range, and what holding a seat cost over the last day, week and month.
 5. **Fee flows** (`/{network}/fees`): fees per bucket by destination, and the L1 pricer: poster fees against ArbOS-attributed batch cost.
 
 WebSocket connection state describes transport only. End-to-end data health is separate and uses sample age, observed-versus-indexed head lag, series coverage and completeness, degraded reasons, holes, RPC capacity, endpoint state, and the API notification listener where available. A connected socket does not imply healthy or current data.

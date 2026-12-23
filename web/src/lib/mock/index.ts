@@ -77,6 +77,11 @@ export async function mockRequest<T>(path: string, query?: Record<string, QueryV
       if (!isActivityRange(range)) throw new ApiError(400, "bad_request", `unknown range ${range}`);
       return world.activitySeries(range, now) as T;
     }
+    case "fast-feed": {
+      const range = String(query?.range ?? "24h");
+      if (!isActivityRange(range)) throw new ApiError(400, "bad_request", `unknown range ${range}`);
+      return world.fastFeedSeries(range, now) as T;
+    }
     case "constraints":
       return world.constraintsResponse() as T;
     case "owner-actions":

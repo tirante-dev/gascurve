@@ -44,7 +44,7 @@ type RPC interface {
 	L1SampleAt(ctx context.Context, number uint64) (*nitro.L1Sample, error)
 	FeeAccounts(ctx context.Context) (*nitro.FeeAccounts, error)
 	CollectsTips(ctx context.Context) (bool, error)
-	FastFeedRound(ctx context.Context, contract string) (*nitro.FastFeedRound, error)
+	FastFeedRound(ctx context.Context, contract string, block uint64) (*nitro.FastFeedRound, error)
 	TicketLogs(ctx context.Context, contract string, from, to uint64) ([]nitro.Log, error)
 	ArbOSVersion(ctx context.Context) (uint64, error)
 	BlockNumber(ctx context.Context) (uint64, error)
@@ -249,6 +249,8 @@ type Follower struct {
 	// ticket round, nil and empty until it has read them.
 	collectTips *bool
 	fastFeed    fastFeedState
+	// ticketsReread is where the search for purchases without their order's details resumes. Slow loop only.
+	ticketsReread uint64
 	// ethUsdPrice is the last quote the slow loop obtained, published in a
 	// tick only while it is younger than cfg.EthUsdMaxAge.
 	ethUsdPrice *prices.Price

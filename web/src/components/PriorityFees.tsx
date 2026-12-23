@@ -2,12 +2,11 @@
 
 import { memo, useMemo } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { useTicker } from "@/hooks/useTicker";
-import { formatTipPrice, formatTokenAmount, roundCountdown, shareOf, TIP_BAR_S, TIP_WINDOW_S, tipBars, tipOverBase, tokenAmountNumber, type TipBar } from "@/lib/pga";
-import type { ActivityWindow, BlockPoint, ContractActivity, EthUsd, FastFeed, LiveSnapshot } from "@/types";
-import { formatEth, formatInteger, formatSignificant, formatUsd, freshUsdPrice, isEthPriced, shortAddress, weiToEthNumber, withUsd } from "@/utils/format";
+import { formatTipPrice, shareOf, TIP_BAR_S, TIP_WINDOW_S, tipBars, tipOverBase, type TipBar } from "@/lib/pga";
+import type { ActivityWindow, BlockPoint, ContractActivity, LiveSnapshot } from "@/types";
+import { formatEth, formatInteger, formatSignificant, formatUsd, freshUsdPrice, shortAddress, weiToEthNumber, withUsd } from "@/utils/format";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
-import { Card, ChartFrame, Label, Section, Stat, Term, TIME_AXIS_RIGHT, type NoteAlign } from "./primitives";
+import { Card, ChartFrame, Label, Section, Stat, Term, TIME_AXIS_RIGHT } from "./primitives";
 import { Usd } from "./Usd";
 
 const TIP_COLOR = "var(--series-1)";
@@ -126,56 +125,6 @@ export function TopContracts({ contracts, total, explorerUrl, price = null }: { 
         ))}
       </tbody>
     </table>
-  );
-}
-
-/** Ticket sales over the page's range: what the card quotes in place of the fixed 24 h, labelled with the range the figures are for. */
-export type FeedRangeTotals = { phrase: string; revenue: string; tickets: number };
-
-/**
- * The sequencer feed's ticket round. Its own component, because the countdown ticks every second. With
- * `inRange` the revenue follows the page's range; without it, an api with no ticket history, the last 24 h.
- */
-export function FastFeedCard({ feed, explorerUrl, inRange, quote }: { feed: FastFeed; explorerUrl?: string; inRange?: FeedRangeTotals | null; quote?: { ethUsd: EthUsd | null; nowMs: number } }) {
-  const left = roundCountdown(feed.roundEndAt, useTicker(1000));
-  // Panel edges by grid column: two columns, then three from sm, so a note opens into the card.
-  const usd = (raw: string, align: NoteAlign, alignSm: NoteAlign) =>
-    quote && isEthPriced(feed.token) ? <Usd eth={tokenAmountNumber(raw, feed.decimals)} ethUsd={quote.ethUsd} nowMs={quote.nowMs} formatEth={(v) => formatSignificant(v, 4)} unit={feed.token} align={align} alignSm={alignSm} /> : null;
-  const withTickets = (raw: string, tickets: number, align: NoteAlign, alignSm: NoteAlign) => (
-    <>
-      {usd(raw, align, alignSm)}
-      {formatInteger(tickets)} tickets
-    </>
-  );
-  return (
-    <Card>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <Label>
-          <Term lines={["paid access to the sequencer's transaction feed", "tickets are sold on chain in rounds, at a price that moves from round to round"]}>Fast Feed tickets</Term>
-        </Label>
-        <span className="num text-xs text-ink-2">{left === null ? "round over, reading the next" : `round ${formatInteger(feed.round)} ends in ${left}`}</span>
-      </div>
-      <div className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-        <Stat label="Ticket price" size="sm" value={formatTokenAmount(feed.price, feed.decimals)} unit={feed.token} hint={usd(feed.price, "start", "start")} />
-        <Stat label="Sold this round" size="sm" value={formatInteger(feed.roundSold)} hint={`target ${formatInteger(feed.roundTarget)}, at most ${formatInteger(feed.roundMax)}`} />
-        {feed.totals ? (
-          <>
-            {inRange ? (
-              <Stat label={`Revenue, ${inRange.phrase}`} size="sm" value={formatTokenAmount(inRange.revenue, feed.decimals)} unit={feed.token} hint={withTickets(inRange.revenue, inRange.tickets, "start", "end")} />
-            ) : (
-              <Stat label="Revenue, last 24 h" size="sm" value={formatTokenAmount(feed.totals.dayRevenue, feed.decimals)} unit={feed.token} hint={usd(feed.totals.dayRevenue, "start", "end")} />
-            )}
-            <Stat label="Revenue, all time" size="sm" value={formatTokenAmount(feed.totals.revenue, feed.decimals)} unit={feed.token} hint={withTickets(feed.totals.revenue, feed.totals.tickets, "end", "start")} />
-            <Stat label="Buyers, all time" size="sm" value={formatInteger(feed.totals.buyers)} />
-          </>
-        ) : null}
-      </div>
-      {explorerUrl ? (
-        <a className="mt-3 inline-block text-xs text-accent underline-offset-2 hover:underline" href={`${explorerUrl}/address/${feed.contract}`} target="_blank" rel="noreferrer">
-          Ticket contract
-        </a>
-      ) : null}
-    </Card>
   );
 }
 
