@@ -650,10 +650,13 @@ func networkHealth(n model.NetworkStatus, now time.Time) (status string, reasons
 				reasons = append(reasons, reason)
 			}
 		}
-		if telemetry.HeadLagBlocks > 0 && (n.LagSeconds == nil || *n.LagSeconds > headAgeGraceSeconds) {
+		grace := max(headAgeGraceSeconds, telemetry.Loops.Fast.StaleAfterSecs)
+		// The lag is as old as the heartbeat, while HeadBlock is live and may have caught up since.
+		trailing := telemetry.HeadLagBlocks > 0 && n.HeadBlock < telemetry.ObservedHead
+		if trailing && (n.LagSeconds == nil || *n.LagSeconds > grace) {
 			reasons = append(reasons, "collector behind observed head")
 		}
-		if n.LagSeconds != nil && telemetry.Loops.Fast.StaleAfterSecs > 0 && *n.LagSeconds > max(headAgeGraceSeconds, telemetry.Loops.Fast.StaleAfterSecs) {
+		if n.LagSeconds != nil && telemetry.Loops.Fast.StaleAfterSecs > 0 && *n.LagSeconds > grace {
 			reasons = append(reasons, "chain head stale")
 		}
 	}

@@ -603,26 +603,38 @@ func TestStatusHealthyAfterRecovery(t *testing.T) {
 }
 
 func TestNetworkHealthToleratesBlocksInFlight(t *testing.T) {
+	const observed = 1000
 	stamp := now.Format(time.RFC3339)
-	age, fresh, atGrace, late := int64(2), int64(1), int64(headAgeGraceSeconds), int64(headAgeGraceSeconds+1)
-	loop := model.LoopStatus{LastSuccessAt: &stamp, StaleAfterSecs: 30}
+	heartbeatAge := int64(2)
+	seconds := func(v int64) *int64 { return &v }
+	behind, stale := "collector behind observed head", "chain head stale"
+	// The limits are literal so that a wrong constant fails here.
 	for _, tc := range []struct {
 		name       string
 		lagBlocks  uint64
+		headBlock  uint64
 		lagSeconds *int64
+		staleAfter int64
 		want       []string
 	}{
-		{"blocks in flight", 3, &fresh, nil},
-		{"at the grace", 3, &atGrace, nil},
-		{"past the grace", 3, &late, []string{"collector behind observed head", "chain head stale"}},
-		{"nothing committed yet", 1, nil, []string{"collector behind observed head"}},
-		{"an old head with nothing newer is stale, not behind", 0, &late, []string{"chain head stale"}},
+		{"blocks in flight", 3, 997, seconds(1), 30, nil},
+		{"at the grace", 3, 997, seconds(60), 30, nil},
+		{"past the grace", 3, 997, seconds(61), 30, []string{behind, stale}},
+		{"slow polling, past the grace but inside the loop window", 3, 997, seconds(75), 90, nil},
+		{"slow polling, past the loop window", 3, 997, seconds(91), 90, []string{behind, stale}},
+		{"no loop window reported", 3, 997, seconds(61), 0, []string{behind}},
+		{"nothing committed yet", observed, 0, nil, 30, []string{behind}},
+		{"caught up since the heartbeat", 3, observed, seconds(61), 30, []string{stale}},
+		{"partly caught up since the heartbeat", 3, 999, seconds(61), 30, []string{behind, stale}},
+		{"an old head with nothing newer is stale, not behind", 0, observed, seconds(61), 30, []string{stale}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			loop := model.LoopStatus{LastSuccessAt: &stamp, StaleAfterSecs: tc.staleAfter}
 			status, reasons := networkHealth(model.NetworkStatus{
-				Enabled: true, LagSeconds: tc.lagSeconds,
+				Enabled: true, HeadBlock: tc.headBlock, LagSeconds: tc.lagSeconds,
 				Collector: &model.CollectorTelemetry{
-					HeartbeatAt: &stamp, HeartbeatAgeSeconds: &age, HeartbeatStaleAfterSeconds: 30, HeadLagBlocks: tc.lagBlocks,
+					HeartbeatAt: &stamp, HeartbeatAgeSeconds: &heartbeatAge, HeartbeatStaleAfterSeconds: 30,
+					ObservedHead: observed, IndexedHead: observed - tc.lagBlocks, HeadLagBlocks: tc.lagBlocks,
 					Loops: model.CollectorLoops{Fast: loop, Slow: loop, History: loop},
 				},
 			}, now)
