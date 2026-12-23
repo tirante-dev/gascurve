@@ -1,7 +1,7 @@
 // Transactions and tips for the mock world, derived from each block's gas so every view of a block agrees.
 
 import { isTimeWindow, parseTimeWindow } from "@/lib/timeWindow";
-import type { Activity, ActivityRange, ActivitySeries, ActivityWindow, BlockActivity, BlockPoint, FastFeed, NamedRange } from "@/types";
+import type { Activity, ActivityRange, ActivitySeries, ActivityWindow, BlockActivity, BlockPoint, FastFeed, FastFeedSeries, NamedRange, RoundPoint, TicketSale } from "@/types";
 
 const TX_GAS = 45_000;
 const HOUR_S = 3_600;
@@ -56,15 +56,91 @@ export function mockActivity(blocks: BlockPoint[], head: BlockPoint): Activity {
   };
 }
 
+const FEED = { target: 25, max: 200, fraction: 84, minPrice: 7e14, buyers: 14, decimals: 18, token: "WETH" } as const;
+
+/** Tickets sold above target before a round. A closed form, so every view of a round agrees without replaying the ones before. */
+const feedExcess = (round: number) => Math.round(60 + 30 * Math.sin(round / 9) + 8 * Math.sin(round * 1.7));
+const feedPrice = (excess: number) => BigInt(Math.round(FEED.minPrice * Math.exp(Math.max(0, excess) / FEED.fraction))).toString();
+const feedSold = (round: number) => Math.max(1, feedExcess(round + 1) - feedExcess(round) + FEED.target);
+const feedBuyer = (i: number) => `0x${(0xa11ce + i * 7919).toString(16).padStart(40, "0")}`;
+const feedRound = (now: number) => Math.floor(now / HOUR_S);
+
+/** The k-th sale of a round: one ticket each, most of them in its first minutes. */
+function feedSale(round: number, k: number): TicketSale {
+  const at = round * HOUR_S + Math.min(HOUR_S - 1, k < 18 ? k * 11 : 200 + (k - 18) * 240);
+  return { at: new Date(at * 1000).toISOString(), txHash: `0x${(round * 1000 + k).toString(16).padStart(64, "0")}`, logIndex: k, buyer: feedBuyer((k * 5) % FEED.buyers), round, price: feedPrice(feedExcess(round)), tickets: 1, wanted: k === 20 ? 3 : 1 };
+}
+
+/** Sales up to `now`, newest first. */
+function feedSales(now: number, limit: number): TicketSale[] {
+  const out: TicketSale[] = [];
+  for (let round = feedRound(now); out.length < limit; round--) {
+    for (let k = feedSold(round) - 1; k >= 0 && out.length < limit; k--) {
+      const sale = feedSale(round, k);
+      if (Date.parse(sale.at) <= now * 1000) out.push(sale);
+    }
+  }
+  return out;
+}
+
+const soldBy = (round: number, now: number) => Array.from({ length: feedSold(round) }, (_, k) => feedSale(round, k)).filter((s) => Date.parse(s.at) <= now * 1000).length;
+
 export function mockFastFeed(now: number): FastFeed {
-  const round = Math.floor(now / HOUR_S);
-  const sold = Math.floor((now % HOUR_S) / 300);
-  const price = 700_000_000_000_000n;
+  const round = feedRound(now);
+  const sold = soldBy(round, now);
+  const price = feedPrice(feedExcess(round));
+  const next = (n: number) => feedPrice(feedExcess(round) + n - FEED.target);
   return {
-    contract: "0x4f3de96fc38e98df5ebfa626b0eae67a4b491655", token: "WETH", decimals: 18, round: round % 10_000,
-    roundEndAt: new Date((round + 1) * HOUR_S * 1000).toISOString(), roundSeconds: HOUR_S, price: price.toString(),
-    roundSold: sold, roundTarget: 25, roundMax: 200,
-    totals: { tickets: 102 + sold, buyers: 12, revenue: (price * BigInt(102 + sold)).toString(), dayRevenue: (price * BigInt(98 + sold)).toString() },
+    contract: "0x4f3de96fc38e98df5ebfa626b0eae67a4b491655", token: FEED.token, decimals: FEED.decimals, round,
+    roundEndAt: new Date((round + 1) * HOUR_S * 1000).toISOString(), roundSeconds: HOUR_S, price,
+    roundSold: sold, roundTarget: FEED.target, roundMax: FEED.max,
+    holdersEndAt: new Date((round * HOUR_S + HOUR_S / 2) * 1000).toISOString(), nextPrice: next(sold), nextPriceMax: next(FEED.max), updateQueued: false,
+    active: { tickets: feedSold(round - 1), buyers: FEED.buyers }, recent: feedSales(now, 4),
+    totals: { tickets: 3_000 + sold, buyers: FEED.buyers, revenue: (BigInt(price) * BigInt(3_000 + sold)).toString(), dayRevenue: (BigInt(price) * BigInt(600)).toString() },
+  };
+}
+
+const FEED_MAX_POINTS = 720;
+
+/** Ticket rounds over a range, as the api folds them. */
+export function mockFastFeedSeries(range: ActivityRange, now: number): FastFeedSeries {
+  const current = feedRound(now);
+  const window = parseTimeWindow(range);
+  // A selection is every round it touches; a range reaches back to 24 of them.
+  const last = window === null ? current : Math.min(current, feedRound(window.to - 1));
+  const wantedRounds = window === null ? Math.floor(RANGE_STEPS[range as NamedRange][0] / HOUR_S) + 1 : last - feedRound(window.from) + 1;
+  const first = last - (window === null ? Math.max(24, wantedRounds) : wantedRounds) + 1;
+  const fold = Math.floor((last - first) / FEED_MAX_POINTS) + 1;
+  const points: RoundPoint[] = [];
+  const spent = new Map<string, { tickets: number; spent: bigint }>();
+  for (let round = first; round <= last; round += fold) {
+    const members = Array.from({ length: Math.min(fold, last - round + 1) }, (_, i) => round + i);
+    const prices = members.map((r) => BigInt(feedPrice(feedExcess(r))));
+    const sold = members.map((r) => (r === current ? soldBy(r, now) : feedSold(r)));
+    members.forEach((r, i) => {
+      for (let k = 0; k < sold[i]; k++) {
+        const b = spent.get(feedSale(r, k).buyer) ?? { tickets: 0, spent: 0n };
+        spent.set(feedSale(r, k).buyer, { tickets: b.tickets + 1, spent: b.spent + prices[i] });
+      }
+    });
+    const tickets = sold.reduce((a, b) => a + b, 0);
+    const [low, high] = prices.reduce(([lo, hi], p) => [p < lo ? p : lo, p > hi ? p : hi], [prices[0], prices[0]]);
+    points.push({
+      round, rounds: members.length, t: round * HOUR_S, tickets, buyers: sold.reduce((a, b) => a + Math.min(b, FEED.buyers), 0), renewed: Math.floor(tickets * 0.8),
+      priceMin: tickets === 0 ? null : low.toString(), priceMax: tickets === 0 ? null : high.toString(), revenue: prices.reduce((sum, p, i) => sum + p * BigInt(sold[i]), 0n).toString(),
+    });
+  }
+  const sum = (key: "tickets" | "renewed") => points.reduce((n, p) => n + p[key], 0);
+  const rounds = last - first + 1;
+  return {
+    range: window === null ? (range as NamedRange) : "custom",
+    fastFeed: {
+      token: FEED.token, decimals: FEED.decimals, firstRound: first, lastRound: last, roundSeconds: HOUR_S, extended: window === null && wantedRounds < 24, points,
+      total: { rounds, tickets: sum("tickets"), renewed: sum("renewed"), revenue: points.reduce((n, p) => n + BigInt(p.revenue), 0n).toString(), buyers: spent.size, newBuyers: 3, wanted: sum("tickets") + 2 * rounds, keys: spent.size + 4 },
+      topBuyers: [...spent].map(([address, b]) => ({ address, tickets: b.tickets, rounds, spent: b.spent.toString(), lastRound: last })).sort((a, b) => b.tickets - a.tickets).slice(0, 10),
+      seatCosts: [24, 168, 720].map((n) => ({ seconds: n * HOUR_S, rounds: n, priced: n, cost: Array.from({ length: n }, (_, i) => BigInt(feedPrice(feedExcess(current - 1 - i)))).reduce((a, b) => a + b, 0n).toString() })),
+      recent: feedSales(now, 20),
+    },
   };
 }
 

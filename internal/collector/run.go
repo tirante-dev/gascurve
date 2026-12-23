@@ -185,7 +185,7 @@ func (f *Follower) runSlow(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			f.log.Debug("slow tick error", "err", err.Error())
 		}
-		if err := f.sleep(ctx, f.cfg.SlowInterval); err != nil {
+		if err := f.waitSlow(ctx); err != nil {
 			return
 		}
 	}

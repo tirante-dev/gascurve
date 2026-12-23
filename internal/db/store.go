@@ -289,10 +289,23 @@ type Store interface {
 	PruneMinuteActivity(ctx context.Context, chainID uint64, before time.Time) (int64, error)
 
 	InsertTicketPurchases(ctx context.Context, rows []TicketPurchase) error
-	// TicketTotals sums the recorded sales, with the tickets of one round and the revenue after since.
+	// TicketTotals sums the recorded sales, with those of one round and the one before, and the revenue after since.
 	TicketTotals(ctx context.Context, chainID, round uint64, since time.Time) (TicketTotals, error)
 
 	TicketBuckets(ctx context.Context, chainID uint64, from, to time.Time, step time.Duration) ([]TicketBucket, error)
+	// IncompleteTicket finds the oldest block from `from` on with a purchase stored without its order's details.
+	IncompleteTicket(ctx context.Context, chainID, from uint64) (uint64, bool, error)
+	// TicketTimes maps the blocks in [from, to] with a stored purchase to their timestamps.
+	TicketTimes(ctx context.Context, chainID, from, to uint64) (map[uint64]time.Time, error)
+	RecentTickets(ctx context.Context, chainID uint64, limit int) ([]TicketPurchase, error)
+	TicketSpan(ctx context.Context, chainID uint64, since time.Time) (TicketSpan, error)
+	// TicketWindow finds the rounds sold around and inside [from, to).
+	TicketWindow(ctx context.Context, chainID uint64, from, to time.Time) (TicketWindow, error)
+	// The round bounds of the four below are half open, [from, to).
+	TicketRounds(ctx context.Context, chainID, from, to, roundMax uint64) ([]TicketRound, error)
+	TicketBuyers(ctx context.Context, chainID, from, to uint64, limit int) ([]TicketBuyer, error)
+	TicketBuyerTotals(ctx context.Context, chainID, from, to uint64) (TicketBuyerTotals, error)
+	SeatCost(ctx context.Context, chainID, from, to uint64) (SeatCost, error)
 
 	// FoldBuckets adds partial buckets into the stored rows.
 	FoldBuckets(ctx context.Context, buckets []Bucket) error

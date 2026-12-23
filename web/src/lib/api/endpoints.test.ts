@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ACTIVITY_RANGES, getActivity } from "./activity";
+import { ACTIVITY_RANGES, getActivity, getFastFeed } from "./activity";
 import { getBatches } from "./batches";
 import { getConstraints, getOwnerActions } from "./constraints";
 import { getL1 } from "./l1";
@@ -18,6 +18,12 @@ function calledUrl(fetchImpl: ReturnType<typeof jsonFetch>): string {
 describe("endpoint modules", () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it("asks /fast-feed for a range", async () => {
+    const fetchImpl = jsonFetch({});
+    await getFastFeed("robinhood", "7d", { fetchImpl });
+    expect(calledUrl(fetchImpl)).toBe("http://localhost:8080/api/v1/networks/robinhood/fast-feed?range=7d");
+  });
+
   it("asks /activity for a range", async () => {
     const fetchImpl = jsonFetch({});
     await getActivity("arbitrum-one", "90d", { fetchImpl });
@@ -27,8 +33,8 @@ describe("endpoint modules", () => {
 
   it("ask for a selection by its bounds, and refuse an answer that ignored them", async () => {
     const custom = jsonFetch({ range: "custom", points: [] });
-    const paths = ["series", "activity", "batches", "l1"] as const;
-    for (const [i, get] of ([getSeries, getActivity, getBatches, getL1] as const).entries()) {
+    const paths = ["series", "activity", "batches", "l1", "fast-feed"] as const;
+    for (const [i, get] of ([getSeries, getActivity, getBatches, getL1, getFastFeed] as const).entries()) {
       const fetchImpl = jsonFetch({ range: "custom", points: [] });
       await get("robinhood", "100..400", { fetchImpl });
       expect(calledUrl(fetchImpl)).toBe(`http://localhost:8080/api/v1/networks/robinhood/${paths[i]}?from=100&to=400`);

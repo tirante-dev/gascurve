@@ -26,6 +26,7 @@ import type {
   BatchResolution,
   BatchSeries,
   BlockPoint,
+  FastFeedSeries,
   ConstraintSet,
   ConstraintsResponse,
   EthUsd,
@@ -40,7 +41,7 @@ import type {
   SeriesPoint,
   SeriesRange,
 } from "@/types";
-import { mockActivity, mockActivitySeries, mockBlockActivity, mockFastFeed } from "./activity";
+import { mockActivity, mockActivitySeries, mockBlockActivity, mockFastFeed, mockFastFeedSeries } from "./activity";
 import type { DemandProfile, MockNetworkDef } from "./defs";
 
 export type WorldRecord = {
@@ -940,6 +941,10 @@ export class MockWorld {
   /** Tips and Fast Feed sales over a range, fixed per step so a refetch draws the same history. */
   activitySeries(range: ActivityRange, now: number): ActivitySeries {
     return mockActivitySeries(range, now, (i) => hash01(this.def.chainId, i));
+  }
+
+  fastFeedSeries(range: ActivityRange, now: number): FastFeedSeries {
+    return mockFastFeedSeries(range, now);
   }
 
   private asked(range: SeriesRange, now: number): Asked {

@@ -190,6 +190,21 @@ describe("RangeSelection", () => {
     expect(heroRange()).toBe("24h");
   });
 
+  it("never selects past now on an axis that runs on to the end of a round", () => {
+    const now = Math.ceil(Date.now() / 1000);
+    render(
+      <RangeSelection domain={[now - 10_000, now + 10_000]}>
+        <Driver />
+      </RangeSelection>,
+    );
+    drag(chartSurface(), 25, 90);
+    const [from, to] = heroRange().split("..").map(Number);
+    expect(from).toBeGreaterThanOrEqual(now - 5_001);
+    expect(from).toBeLessThan(now - 4_990);
+    expect(to).toBeGreaterThanOrEqual(now);
+    expect(to).toBeLessThan(now + 30);
+  });
+
   it("pins a live chart to the clock at the end of the drag", () => {
     setHeroRange("live");
     const at = (now: number) => (

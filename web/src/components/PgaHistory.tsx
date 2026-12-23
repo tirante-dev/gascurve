@@ -1,13 +1,13 @@
 "use client";
 
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useActivity } from "@/hooks/useActivity";
-import { formatTipPrice, formatTokenAmount, shareOf, tokenAmountNumber } from "@/lib/pga";
-import { coverageNote, feedRows, feedTotals, hasTipPrices, timeTicks, tipRows, type FeedRow, type TipRow } from "@/lib/pgaHistory";
-import { windowLabel } from "@/lib/timeWindow";
-import type { ActivityRange, ActivitySeries, EthUsd, NamedRange, TicketSeries } from "@/types";
-import { formatDateTime, formatEth, formatInteger, formatSignificant, formatTick, formatUsd, freshUsdPrice, isEthPriced, weiToEthNumber, withUsd } from "@/utils/format";
+import { useKept } from "@/hooks/useKept";
+import { formatTipPrice, shareOf } from "@/lib/pga";
+import { coverageNote, hasTipPrices, seriesPhrase, timeTicks, tipRows, type TipRow } from "@/lib/pgaHistory";
+import type { ActivityRange, ActivitySeries, EthUsd } from "@/types";
+import { formatDateTime, formatEth, formatInteger, formatSignificant, formatTick, freshUsdPrice, weiToEthNumber, withUsd } from "@/utils/format";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { Card, ChartFrame, Label, Legend, Section, Stat, TIME_AXIS_RIGHT } from "./primitives";
 import { BidLadder, TopContracts } from "./PriorityFees";
@@ -17,8 +17,6 @@ import { Usd } from "./Usd";
 const TIPS_COLOR = "var(--series-1)";
 const P50_COLOR = "var(--series-2)";
 const P90_COLOR = "var(--series-3)";
-const TICKETS_COLOR = "var(--series-4)";
-const PRICE_COLOR = "var(--series-2)";
 const CHART_HEIGHT = 200;
 
 const stepTitle = (t: number) => formatDateTime(t);
@@ -86,39 +84,6 @@ const TipPriceChart = memo(function TipPriceChart({ series, rows, price }: { ser
   );
 });
 
-/** `price` is dollars per ETH; it prices the tickets only when they are sold in ETH or WETH. */
-function feedTooltip(feed: TicketSeries, price: number | null): TooltipRow[] {
-  const usd = isEthPriced(feed.token) ? price : null;
-  return [
-    { label: "tickets sold", color: TICKETS_COLOR, kind: "rect", value: (r) => formatInteger(Number(r.tickets)) },
-    { label: `highest price, ${feed.token}`, color: PRICE_COLOR, value: (r) => (typeof r.priceMax === "number" ? withUsd(formatSignificant(r.priceMax, 4), r.priceMax, usd) : "no sale") },
-    { label: `lowest price, ${feed.token}`, value: (r) => (typeof r.priceMin === "number" ? withUsd(formatSignificant(r.priceMin, 4), r.priceMin, usd) : "no sale") },
-    { label: "buyers", value: (r) => formatInteger(Number(r.buyers)) },
-  ];
-}
-
-const FeedChart = memo(function FeedChart({ series, feed, rows, price }: { series: ActivitySeries; feed: TicketSeries; rows: FeedRow[]; price: number | null }) {
-  const tooltip = useMemo(() => feedTooltip(feed, price), [feed, price]);
-  const zoom = useTimeZoomChart();
-  return (
-    <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Fast Feed tickets sold and ticket price, ${seriesPhrase(series)}`}>
-      <TimeZoomSurface zoom={zoom}>
-        <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={rows} margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
-            <CartesianGrid vertical={false} />
-            {timeAxis(series)}
-            <YAxis yAxisId="tickets" allowDecimals={false} tickLine={false} axisLine={false} width={40} />
-            <YAxis yAxisId="price" orientation="right" tickFormatter={(v: number) => formatSignificant(v, 3)} tickLine={false} axisLine={false} width={56} />
-            <Tooltip isAnimationActive={false} content={(props) => <ChartTooltip {...props} title={stepTitle} rows={tooltip} />} />
-            <Area yAxisId="tickets" dataKey="tickets" type="stepAfter" stroke={TICKETS_COLOR} fill={TICKETS_COLOR} fillOpacity={0.25} dot={rows.length < 3} isAnimationActive={false} />
-            <Line yAxisId="price" dataKey="priceMax" stroke={PRICE_COLOR} dot={feed.points.length < 40} connectNulls isAnimationActive={false} />
-          </ComposedChart>
-        </ResponsiveContainer>
-      </TimeZoomSurface>
-    </ChartFrame>
-  );
-});
-
 const PRICE_LEGEND = [
   { label: "median", color: P50_COLOR },
   { label: "90th percentile", color: P90_COLOR },
@@ -143,32 +108,6 @@ function Totals({ series, ethUsd, nowMs, tips }: { series: ActivitySeries; ethUs
   );
 }
 
-/** `price` is dollars per ETH, or null for no fresh quote. */
-export function FeedCard({ series, feed, price = null }: { series: ActivitySeries; feed: TicketSeries; price?: number | null }) {
-  const rows = useMemo(() => feedRows(feed, series.start, series.end, series.step), [feed, series.start, series.end, series.step]);
-  const totals = useMemo(() => feedTotals(feed), [feed]);
-  const revenueUsd = isEthPriced(feed.token) && price !== null ? ` (${formatUsd(tokenAmountNumber(totals.revenue, feed.decimals) * price)})` : "";
-  return (
-    <Card className="mt-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <Label>Fast Feed tickets, {seriesPhrase(series)}</Label>
-        <span className="num text-xs text-ink-2">
-          {formatInteger(totals.tickets)} tickets, {formatTokenAmount(totals.revenue, feed.decimals)} {feed.token}
-          {revenueUsd}
-        </span>
-      </div>
-      {feed.points.length === 0 ? (
-        <p className="mt-3 text-sm text-ink-2">No tickets were sold in this range.</p>
-      ) : (
-        <div className="mt-3 space-y-2">
-          <Legend items={[{ label: "tickets sold, left axis", color: TICKETS_COLOR, kind: "rect" }, { label: `highest ticket price, ${feed.token}, right axis`, color: PRICE_COLOR }]} />
-          <FeedChart series={series} feed={feed} rows={rows} price={price} />
-        </div>
-      )}
-    </Card>
-  );
-}
-
 /** Makes the charts of an activity series select the page's range, over the span that series covers. */
 export function ActivitySelection({ series, children }: { series: ActivitySeries; children: ReactNode }) {
   const domain = useMemo<TimeDomain>(() => [series.start, series.end], [series.start, series.end]);
@@ -177,18 +116,6 @@ export function ActivitySelection({ series, children }: { series: ActivitySeries
       {children}
     </RangeSelection>
   );
-}
-
-/**
- * The activity history of a range, keeping the last range that loaded on screen while another loads or
- * fails, so the page does not collapse under the reader. Only a network that has never answered reads as
- * null, which is how an older api without the endpoint reads.
- */
-export function useKeptActivity(network: string | null, range: ActivityRange): { series: ActivitySeries | null; loading: boolean; error: string | null } {
-  const state = useActivity(network, range);
-  const [kept, setKept] = useState<{ network: string | null; series: ActivitySeries } | null>(null);
-  if (state.data !== null && (kept?.series !== state.data || kept.network !== network)) setKept({ network, series: state.data });
-  return { series: state.data ?? (kept?.network === network ? kept.series : null), loading: state.loading, error: state.error };
 }
 
 /**
@@ -213,7 +140,7 @@ export function PgaHistory({
   /** The base fee now, which the range's bid ladder reads its tips against; null leaves that column out. */
   baseFee?: string | null;
 }) {
-  const { series, error } = useKeptActivity(network, range);
+  const { series, error } = useKept(network, useActivity(network, range));
   const rows = useMemo(() => (series ? tipRows(series) : []), [series]);
   const price = freshUsdPrice(ethUsd, nowMs);
   if (series === null) return null;
@@ -266,19 +193,6 @@ export function PgaHistory({
       </ActivitySelection>
     </Section>
   );
-}
-
-const RANGE_PHRASES: Record<NamedRange, string> = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", all: "all indexed history" };
-
-/** A range as a heading says it: "last 7 days", "all indexed history". */
-export function rangePhrase(range: NamedRange): string {
-  return RANGE_PHRASES[range];
-}
-
-/** The span a loaded series covers as a heading says it. A selection is named by the steps that answered
- * it, which are whole and so can reach a little past what was dragged. */
-export function seriesPhrase(series: Pick<ActivitySeries, "range" | "start" | "end">): string {
-  return series.range === "custom" ? windowLabel({ from: series.start, to: series.end }) : rangePhrase(series.range);
 }
 
 /** A step as a reader says it: "15 min", "6 h", "day". */

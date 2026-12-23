@@ -645,8 +645,8 @@ func (p *Pool) CollectsTips(ctx context.Context) (bool, error) {
 }
 
 // FastFeedRound reads the ticket round in progress.
-func (p *Pool) FastFeedRound(ctx context.Context, contract string) (*FastFeedRound, error) {
-	return call(ctx, p, func(e *Endpoint) (*FastFeedRound, error) { return e.FastFeedRound(ctx, contract) })
+func (p *Pool) FastFeedRound(ctx context.Context, contract string, block uint64) (*FastFeedRound, error) {
+	return call(ctx, p, func(e *Endpoint) (*FastFeedRound, error) { return e.FastFeedRound(ctx, contract, block) })
 }
 
 // TicketLogs fetches a Fast Feed contract's purchase events over [from, to].

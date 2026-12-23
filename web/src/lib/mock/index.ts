@@ -77,6 +77,8 @@ export async function mockRequest<T>(path: string, query?: Record<string, QueryV
       return world.series(rangeFrom(query, "1h", now), now) as T;
     case "activity":
       return world.activitySeries(rangeFrom(query, "24h", now), now) as T;
+    case "fast-feed":
+      return world.fastFeedSeries(rangeFrom(query, "24h", now), now) as T;
     case "constraints":
       return world.constraintsResponse() as T;
     case "owner-actions":

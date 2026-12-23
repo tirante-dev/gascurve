@@ -474,7 +474,7 @@ func TestEndpoints(t *testing.T) {
 				t.Fatalf("a single loop error must not degrade: %+v", rh.DegradedReasons)
 			}
 			tn := s.Networks[2]
-			if tn.Status != model.StatusDegraded || !slices.Contains(tn.DegradedReasons, "fast loop failing") || !slices.Contains(tn.DegradedReasons, "collector behind observed head") {
+			if tn.Status != model.StatusDegraded || !slices.Contains(tn.DegradedReasons, "fast loop failing") || slices.Contains(tn.DegradedReasons, "collector behind observed head") {
 				t.Fatalf("testnet degradation: %+v", tn)
 			}
 			if rh.ActiveEndpoint != 1 || rh.Failovers != 3 || len(rh.Endpoints) != 2 || !rh.Endpoints[0].Disabled || rh.Endpoints[0].Index != 0 || !rh.Endpoints[1].WS || !rh.Endpoints[1].Archive {
@@ -599,6 +599,37 @@ func TestStatusHealthyAfterRecovery(t *testing.T) {
 	decode(t, body, &status)
 	if status.Status != model.StatusHealthy || status.Networks[0].Status != model.StatusHealthy || len(status.Networks[0].DegradedReasons) != 0 {
 		t.Fatalf("healthy status: %+v", status)
+	}
+}
+
+func TestNetworkHealthToleratesBlocksInFlight(t *testing.T) {
+	stamp := now.Format(time.RFC3339)
+	age, fresh, atGrace, late := int64(2), int64(1), int64(headAgeGraceSeconds), int64(headAgeGraceSeconds+1)
+	loop := model.LoopStatus{LastSuccessAt: &stamp, StaleAfterSecs: 30}
+	for _, tc := range []struct {
+		name       string
+		lagBlocks  uint64
+		lagSeconds *int64
+		want       []string
+	}{
+		{"blocks in flight", 3, &fresh, nil},
+		{"at the grace", 3, &atGrace, nil},
+		{"past the grace", 3, &late, []string{"collector behind observed head", "chain head stale"}},
+		{"nothing committed yet", 1, nil, []string{"collector behind observed head"}},
+		{"an old head with nothing newer is stale, not behind", 0, &late, []string{"chain head stale"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, reasons := networkHealth(model.NetworkStatus{
+				Enabled: true, LagSeconds: tc.lagSeconds,
+				Collector: &model.CollectorTelemetry{
+					HeartbeatAt: &stamp, HeartbeatAgeSeconds: &age, HeartbeatStaleAfterSeconds: 30, HeadLagBlocks: tc.lagBlocks,
+					Loops: model.CollectorLoops{Fast: loop, Slow: loop, History: loop},
+				},
+			}, now)
+			if !slices.Equal(reasons, tc.want) || (status == model.StatusDegraded) != (len(tc.want) > 0) {
+				t.Fatalf("status %s, reasons %v, want %v", status, reasons, tc.want)
+			}
+		})
 	}
 }
 

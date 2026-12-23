@@ -1,9 +1,17 @@
 name: Dependabot Auto-Merge
 
-on: pull_request_target
+# pull_request, not pull_request_target: GitHub now refuses to start
+# pull_request_target on public repositories without an Actions policy.
+# Dependabot-triggered pull_request runs read only Dependabot secrets, so
+# RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY must also be stored there.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
 
+# Keyed by actor: a maintainer's push starts a run that skips the job, and it
+# must not cancel the Dependabot run that enables auto-merge.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ github.actor }}
   cancel-in-progress: true
 
 permissions:
@@ -13,10 +21,18 @@ permissions:
 jobs:
   auto-merge:
     runs-on: homelab-2cpu-3ram
+    timeout-minutes: 5
     if: github.actor == 'dependabot[bot]'
     env:
-      HAS_RELEASE_APP: ${{ secrets.RELEASE_APP_ID != '' }}
+      HAS_RELEASE_APP: ${{ secrets.RELEASE_APP_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '' }}
+      HAS_MERGE_TOKEN: ${{ (secrets.RELEASE_APP_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '') || secrets.RELEASE_PLEASE_TOKEN != '' }}
     steps:
+      - name: Check for a merge token
+        if: env.HAS_MERGE_TOKEN != 'true'
+        run: |
+          echo "::error::Add RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY (or RELEASE_PLEASE_TOKEN) as Dependabot secrets: Settings, Secrets and variables, Dependabot."
+          exit 1
+
       - name: Install gh
         env:
           GH_VERSION: 2.101.0

@@ -187,6 +187,14 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(0); err == nil {
 		t.Fatal("Down(0) should fail")
 	}
+	// Rolling back the demand migration drops its columns and keeps the sales.
+	if err := m.Down(1); err != nil {
+		t.Fatal(err)
+	}
+	var demandColumns, saleColumns int
+	if err := p.DB().QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE column_name IN ('wanted', 'key_hash')), count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'fast_feed_purchases'`).Scan(&demandColumns, &saleColumns); err != nil || demandColumns != 0 || saleColumns != 9 {
+		t.Fatalf("purchase columns after down: %d of %d %v", demandColumns, saleColumns, err)
+	}
 	// Rolling back the activity migration drops its table and columns, and the older schema still reads.
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
@@ -200,7 +208,7 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-2 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-3 {
 		t.Fatalf("after arbos-version down: %d %v", v, err)
 	}
 	var arbosColumns int
@@ -212,7 +220,7 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-3 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-4 {
 		t.Fatalf("after prediction-alignment down: %d %v", v, err)
 	}
 	var nullable string
@@ -224,7 +232,7 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-4 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-5 {
 		t.Fatalf("after poster-gas down: %d %v", v, err)
 	}
 	var posterColumns int
@@ -243,7 +251,7 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-5 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-6 {
 		t.Fatalf("after attributed-cost down: %d %v", v, err)
 	}
 	var batchCostColumns int
@@ -253,7 +261,7 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-6 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-7 {
 		t.Fatalf("after missing-ranges down: %d %v", v, err)
 	}
 	if raw, ok, err := p.GetState(ctx, 1, StateHoles); err != nil || !ok || !strings.Contains(raw, `"from": 10`) {
@@ -268,10 +276,10 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	// Stepping back past the owner-action transaction index removes the
 	// column, and the step below that removes the state-sample index. Both
 	// keep the original schema and the sample rows.
-	if err := m.Down(7); err != nil {
+	if err := m.Down(8); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-7 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-8 {
 		t.Fatalf("after down: %d %v", v, err)
 	}
 	var txIndexes int
@@ -281,7 +289,7 @@ func TestIntegrationMigratorFreshInstall(t *testing.T) {
 	if err := m.Down(1); err != nil {
 		t.Fatal(err)
 	}
-	if v, _, err := m.Version(); err != nil || v != headVersion-8 {
+	if v, _, err := m.Version(); err != nil || v != headVersion-9 {
 		t.Fatalf("after index down: %d %v", v, err)
 	}
 	var indexes int

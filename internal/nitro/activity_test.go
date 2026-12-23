@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -75,19 +76,27 @@ func TestTicketPurchases(t *testing.T) {
 		t.Fatalf("topic %s is not the one the deployed contracts emit", ticketsPurchasedTopic)
 	}
 	short, badData, badIndex := ticketLog(), ticketLog(), ticketLog()
+	noWanted := ticketLog()
+	noWanted.Data = "0x" + word64(700) + word64(3)
 	short.Topics, badData.Data, badIndex.LogIndex = short.Topics[:2], "0x"+word64(1), ""
-	got := receiptTickets([]rawReceipt{receiptOf("0x2", pool, "0x1", "0x1", rawLog{}, rawLog{Topics: []string{"0x1"}}, short, badData, badIndex, ticketLog())})
+	everything := ticketLog()
+	everything.Data = "0x" + word64(700) + word64(3) + strings.Repeat("f", 64)
+	if all := receiptTickets([]rawReceipt{receiptOf("0x2", pool, "0x1", "0x1", everything)}); len(all) != 1 || all[0].Wanted != math.MaxUint64 {
+		t.Fatalf("an order for every ticket: %+v", all)
+	}
+	got := receiptTickets([]rawReceipt{receiptOf("0x2", pool, "0x1", "0x1", rawLog{}, rawLog{Topics: []string{"0x1"}}, short, badData, badIndex, noWanted, ticketLog())})
 	if len(got) != 1 {
 		t.Fatalf("purchases: %+v", got)
 	}
-	if p := got[0]; p.Buyer != sender || p.Round != 7 || p.Price.Int64() != 700 || p.Tickets != 3 || p.Contract != pool || p.BlockNumber != 16 || p.LogIndex != 2 {
+	if p := got[0]; p.Buyer != sender || p.Round != 7 || p.Price.Int64() != 700 || p.Tickets != 3 || p.Contract != pool || p.BlockNumber != 16 || p.LogIndex != 2 || p.Wanted != 5 || p.KeyHash != "0x"+word64(1) {
 		t.Fatalf("purchase: %+v", p)
 	}
 }
 
 func TestCollectTipsAndFastFeedCalls(t *testing.T) {
 	answers := map[string]string{}
-	for i, sig := range []string{SigCurrentPrice, SigRoundNumber, SigRoundEnd, SigRoundDuration, SigTicketsSoldThisRound, SigTargetTicketsPerRound, SigMaxTicketsPerRound} {
+	for i, sig := range []string{SigCurrentPrice, SigRoundNumber, SigRoundEnd, SigRoundDuration, SigTicketsSoldThisRound, SigTargetTicketsPerRound, SigMaxTicketsPerRound,
+		SigExcessTicketsSold, SigPriceUpdateFraction, SigGrandfatherPeriodEnd, SigIsAdminUpdateQueued, SigMinimumPrice} {
 		answers[SelectorHex(sig)] = word64(uint64(i + 1))
 	}
 	answers[SelectorHex(SigGetCollectTips)] = word64(1)
@@ -136,25 +145,53 @@ func TestCollectTipsAndFastFeedCalls(t *testing.T) {
 	if on, err := p.CollectsTips(ctx); err != nil || !on {
 		t.Fatalf("collects tips: %v %v", on, err)
 	}
-	got, err := p.FastFeedRound(ctx, pool)
-	if err != nil || got.Price.Int64() != 1 {
+	got, err := p.FastFeedRound(ctx, pool, 16)
+	if err != nil || got.Price.Int64() != 1 || got.MinPrice.Int64() != 12 {
 		t.Fatalf("round: %+v %v", got, err)
 	}
-	got.Price = nil
-	if *got != (FastFeedRound{Number: 2, End: 3, Duration: 4, Sold: 5, Target: 6, Max: 7}) {
+	got.Price, got.MinPrice = nil, nil
+	if *got != (FastFeedRound{Number: 2, End: 3, Duration: 4, Sold: 5, Target: 6, Max: 7, Excess: 8, UpdateFraction: 9, HoldersEnd: 10, Queued: true}) {
 		t.Fatalf("round: %+v", got)
 	}
 	delete(answers, SelectorHex(SigRoundEnd))
-	if _, err := p.FastFeedRound(ctx, pool); err == nil {
+	if _, err := p.FastFeedRound(ctx, pool, 16); err == nil {
 		t.Fatal("a round missing a field was accepted")
 	}
 	delete(answers, SelectorHex(SigCurrentPrice))
-	if _, err := p.FastFeedRound(ctx, pool); err == nil {
+	if _, err := p.FastFeedRound(ctx, pool, 16); err == nil {
 		t.Fatal("a round missing its price was accepted")
 	}
 	delete(answers, SelectorHex(SigGetCollectTips))
 	if on, err := p.CollectsTips(ctx); err != nil || on {
 		t.Fatalf("a chain without the getter: %v %v", on, err)
+	}
+}
+
+// The prices are ones the deployed contracts charged: Robinhood Chain rounds 1548 to 1558.
+func TestFastFeedNextPrice(t *testing.T) {
+	round := func(excess uint64) *FastFeedRound {
+		return &FastFeedRound{Excess: excess, Target: 25, Max: 200, UpdateFraction: 84, MinPrice: big.NewInt(700_000_000_000_000)}
+	}
+	for _, c := range []struct {
+		excess, sold uint64
+		want         string
+	}{
+		{99, 25, "2274809891266347"},
+		{99, 0, "1689237826571008"},
+		{10, 15, "700000000000000"},
+		{10, 0, "700000000000000"},
+		{1 << 40, 200, maxTicketPrice.String()},
+	} {
+		if got := round(c.excess).NextPrice(c.sold); got.String() != c.want {
+			t.Errorf("excess %d, %d sold: next price %s, want %s", c.excess, c.sold, got, c.want)
+		}
+	}
+	queued, unread, noMinimum := round(99), round(99), round(99)
+	queued.Queued, unread.UpdateFraction, noMinimum.MinPrice = true, 0, nil
+	for name, r := range map[string]*FastFeedRound{"queued change": queued, "no fraction": unread, "no minimum": noMinimum} {
+		if got := r.NextPrice(25); got != nil {
+			t.Errorf("%s: forecast %s", name, got)
+		}
 	}
 }
 

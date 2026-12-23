@@ -150,10 +150,12 @@ export function RangeSelection({
   const select = useCallback(
     (dragged: TimeDomain) => {
       const at = origin.current;
-      const next = timeWindow([dragged[0] + at, dragged[1] + at], [from + at, to + at], Math.max(min, (to - from) / 500));
+      // An axis can run past now, to the end of a round still selling: nothing there can be asked for.
+      const latest = relative ? to + at : Math.min(to, Math.ceil(Date.now() / 1000));
+      const next = timeWindow([dragged[0] + at, dragged[1] + at], [from + at, latest], Math.max(min, (to - from) / 500));
       if (next !== null) onSelect(next);
     },
-    [from, to, min, onSelect],
+    [from, to, min, relative, onSelect],
   );
   const chart = useMemo<TimeZoomValue | null>(
     () => (to > from ? { domain: [from, to], span: to - from, zoomed: false, mode: relative ? "relative" : "timestamp", select, reset } : null),

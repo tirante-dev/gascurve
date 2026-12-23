@@ -1,20 +1,23 @@
 "use client";
 
 import { useMemo } from "react";
-import { feedTotals } from "@/lib/pgaHistory";
+import { useFastFeed } from "@/hooks/useFastFeed";
+import { useKept } from "@/hooks/useKept";
+import { historyPhrase } from "@/lib/fastFeed";
 import { parseTimeWindow } from "@/lib/timeWindow";
 import type { LiveSnapshot, OwnerAction, PricerModel } from "@/types";
-import { formatGas, formatGasPerSecond, formatInteger, freshUsdPrice } from "@/utils/format";
+import { formatGas, formatGasPerSecond, formatInteger } from "@/utils/format";
 import { ConstraintCards } from "./ConstraintCards";
+import { BuyersCard, RoundCard, RoundsCard, SalesCard, SeatCard } from "./FastFeed";
 import { FeeFlows } from "./FeeFlows";
 import { L1Section } from "./L1Section";
 import { LiveHero } from "./LiveHero";
 import { mergeActions, PageLead, useNetworkShell } from "./NetworkShell";
 import { OwnerActionTimeline } from "./OwnerActionTimeline";
 import { HowItWorksLink } from "./PageHeader";
-import { ActivitySelection, FeedCard, PgaHistory, seriesPhrase, useKeptActivity } from "./PgaHistory";
+import { PgaHistory } from "./PgaHistory";
 import { PricerEquation } from "./PricerEquation";
-import { FastFeedCard, PriorityFees } from "./PriorityFees";
+import { PriorityFees } from "./PriorityFees";
 import { Prose, Section } from "./primitives";
 import { SeriesCharts } from "./SeriesCharts";
 import { RangeSelection, TimeZoomControls, type TimeDomain } from "./TimeZoom";
@@ -165,31 +168,41 @@ export function PriorityFeesPage() {
 
 export function FastFeedPage() {
   const { name, snapshot, history, info } = useNetworkShell();
-  const { series, error } = useKeptActivity(name, history);
+  const { series, error } = useKept(name, useFastFeed(name, history));
   const feed = snapshot?.fastFeed;
-  const nowMs = snapshot ? Date.parse(snapshot.sampledAt) : 0;
-  const ethUsd = snapshot?.ethUsd ?? null;
+  const quote = { ethUsd: snapshot?.ethUsd ?? null, nowMs: snapshot ? Date.parse(snapshot.sampledAt) : 0 };
+  const past = series?.fastFeed ?? null;
   // Labelled by the range the loaded series is for, so a range still loading never borrows the next one's name.
-  const inRange = useMemo(() => (series?.fastFeed ? { phrase: seriesPhrase(series), ...feedTotals(series.fastFeed) } : null), [series]);
+  const phrase = series && past ? historyPhrase(series.range, past) : "";
   return (
     <>
-      <PageLead title="Fast Feed">Paid early access to the sequencer&apos;s transaction feed: tickets sold on chain in rounds, at a price that moves from round to round.</PageLead>
+      <PageLead title="Fast Feed">Paid early access to the sequencer&apos;s transaction feed: tickets sold on chain in rounds, at a price that moves from round to round. A ticket bought in one round gives access during the next.</PageLead>
       <Section id="fast-feed" title="This round">
         {feed ? (
-          <FastFeedCard feed={feed} explorerUrl={info?.explorerUrl} inRange={inRange} quote={{ ethUsd, nowMs }} />
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <RoundCard feed={feed} explorerUrl={info?.explorerUrl} quote={quote} />
+            <SalesCard live={feed.recent ?? []} fetched={past?.recent ?? []} known={past !== null || (feed.recent !== undefined && feed.totals !== null)} explorerUrl={info?.explorerUrl} />
+          </div>
         ) : (
-          <p className="text-sm text-ink-2">{snapshot === null ? "Waiting for the first sample." : "This chain has no Fast Feed, or its round has not been read yet."}</p>
+          // About as tall as the cards that replace it, so the first sample does not push the history down.
+          <p className={`text-sm text-ink-2 ${snapshot === null ? "min-h-[50rem] sm:min-h-[44rem] lg:min-h-[25rem]" : ""}`}>
+            {snapshot === null ? "Waiting for the first sample." : "This chain has no Fast Feed, or its round has not been read yet."}
+          </p>
         )}
       </Section>
-      {error && !series?.fastFeed ? <p className="py-4 text-sm text-critical">Could not load ticket history: {error}</p> : null}
-      {series?.fastFeed ? (
-        <Section id="fast-feed-history" title="Ticket sales">
-          <ActivitySelection series={series}>
-          {error ? <p className="mb-3 text-sm text-critical">Could not load ticket history: {error}</p> : null}
-            <TimeZoomControls />
-            <FeedCard series={series} feed={series.fastFeed} price={freshUsdPrice(ethUsd, nowMs)} />
-          </ActivitySelection>
-        </Section>
+      {error ? <p className="py-4 text-sm text-critical">Could not load ticket history: {error}</p> : null}
+      {past ? (
+        <>
+          <Section id="fast-feed-history" title={`Round by round, ${phrase}`}>
+            <RoundsCard history={past} target={feed?.roundTarget ?? null} phrase={phrase} quote={quote} />
+          </Section>
+          <Section id="fast-feed-buyers" title={`Buyers, ${phrase}`}>
+            <BuyersCard history={past} explorerUrl={info?.explorerUrl} quote={quote} everything={series?.range === "all"} />
+          </Section>
+          <Section id="fast-feed-seat" title="Cost of holding a seat">
+            <SeatCard history={past} quote={quote} />
+          </Section>
+        </>
       ) : null}
     </>
   );

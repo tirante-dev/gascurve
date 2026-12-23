@@ -33,6 +33,8 @@ var immutableMigrationSHA256 = map[string]string{
 	"000008_arbos_version.up.sql":                  "d73c989f58df92c6eb0dab167cd6430402e042c72cefdf0ab8fa126514c8cb21",
 	"000009_activity.down.sql":                     "73f6af02350ae9ba15c4bfaf1a3e122c714909a34d9fa006e5679c180c0fe273",
 	"000009_activity.up.sql":                       "053d7341215a3681818d799afd2a4f232c7d783fe8b32d9df1ac1462afdb20a1",
+	"000010_fast_feed_demand.down.sql":             "e8b6e134ea0596ebb990b3d7a065f98fbeb40796d80a4069cef5256add89ad20",
+	"000010_fast_feed_demand.up.sql":               "b6f35f2678b6cd0b2ed538c011441b5bfd47de085d39525cefc429bd110def63",
 }
 
 func TestReleasedMigrationsImmutable(t *testing.T) {
