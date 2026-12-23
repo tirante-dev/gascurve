@@ -604,19 +604,19 @@ func TestStatusHealthyAfterRecovery(t *testing.T) {
 
 func TestNetworkHealthToleratesBlocksInFlight(t *testing.T) {
 	stamp := now.Format(time.RFC3339)
-	age, fresh, atGrace, late := int64(2), int64(1), int64(headLagGraceSeconds), int64(headLagGraceSeconds+1)
+	age, fresh, atGrace, late := int64(2), int64(1), int64(headAgeGraceSeconds), int64(headAgeGraceSeconds+1)
 	loop := model.LoopStatus{LastSuccessAt: &stamp, StaleAfterSecs: 30}
 	for _, tc := range []struct {
 		name       string
 		lagBlocks  uint64
 		lagSeconds *int64
-		behind     bool
+		want       []string
 	}{
-		{"blocks in flight", 3, &fresh, false},
-		{"at the grace", 3, &atGrace, false},
-		{"past the grace", 3, &late, true},
-		{"nothing committed yet", 1, nil, true},
-		{"a quiet chain is not behind", 0, &late, false},
+		{"blocks in flight", 3, &fresh, nil},
+		{"at the grace", 3, &atGrace, nil},
+		{"past the grace", 3, &late, []string{"collector behind observed head", "chain head stale"}},
+		{"nothing committed yet", 1, nil, []string{"collector behind observed head"}},
+		{"an old head with nothing newer is stale, not behind", 0, &late, []string{"chain head stale"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, reasons := networkHealth(model.NetworkStatus{
@@ -626,8 +626,8 @@ func TestNetworkHealthToleratesBlocksInFlight(t *testing.T) {
 					Loops: model.CollectorLoops{Fast: loop, Slow: loop, History: loop},
 				},
 			}, now)
-			if behind := slices.Contains(reasons, "collector behind observed head"); behind != tc.behind || (status == model.StatusDegraded) != tc.behind {
-				t.Fatalf("status %s, reasons %v, want behind %v", status, reasons, tc.behind)
+			if !slices.Equal(reasons, tc.want) || (status == model.StatusDegraded) != (len(tc.want) > 0) {
+				t.Fatalf("status %s, reasons %v, want %v", status, reasons, tc.want)
 			}
 		})
 	}

@@ -36,10 +36,10 @@ const (
 // RPC is routine, while a loop that keeps failing is also caught by its freshness window.
 const degradedErrorStreak = 3
 
-// headLagGraceSeconds is how old the committed head must be before trailing the observed one counts.
-// The heartbeat catches blocks in flight on nearly every beat of a fast chain, so a block count alone
-// flaps. Seconds mean the same on every chain, whatever its block rate.
-const headLagGraceSeconds = 10
+// headAgeGraceSeconds is how old the committed head must be before its age or its distance from the
+// observed head counts. The heartbeat catches blocks in flight on nearly every beat of a fast chain,
+// so a block count alone flaps. Seconds mean the same on every chain, whatever its block rate.
+const headAgeGraceSeconds = 60
 
 var errNoData = errors.New("no data yet")
 
@@ -650,10 +650,10 @@ func networkHealth(n model.NetworkStatus, now time.Time) (status string, reasons
 				reasons = append(reasons, reason)
 			}
 		}
-		if telemetry.HeadLagBlocks > 0 && (n.LagSeconds == nil || *n.LagSeconds > headLagGraceSeconds) {
+		if telemetry.HeadLagBlocks > 0 && (n.LagSeconds == nil || *n.LagSeconds > headAgeGraceSeconds) {
 			reasons = append(reasons, "collector behind observed head")
 		}
-		if n.LagSeconds != nil && telemetry.Loops.Fast.StaleAfterSecs > 0 && *n.LagSeconds > telemetry.Loops.Fast.StaleAfterSecs {
+		if n.LagSeconds != nil && telemetry.Loops.Fast.StaleAfterSecs > 0 && *n.LagSeconds > max(headAgeGraceSeconds, telemetry.Loops.Fast.StaleAfterSecs) {
 			reasons = append(reasons, "chain head stale")
 		}
 	}
