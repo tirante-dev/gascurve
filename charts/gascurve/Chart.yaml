@@ -3,7 +3,7 @@ name: gascurve
 description: Live and historical gas pricing for Arbitrum Nitro chains.
   Collector, API, and web frontend.
 type: application
-version: 0.7.4
+version: 0.7.5
 appVersion: "1.10.0"
 home: https://gascurve.com
 sources:
