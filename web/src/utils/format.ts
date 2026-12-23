@@ -546,10 +546,21 @@ export function formatUtc(value: string | number | Date): string {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
 }
 
+/** Local calendar day of a unix timestamp, YYYY-MM-DD. */
+export function formatDay(unixSeconds: number): string {
+  const d = toDate(unixSeconds);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Local clock time of a unix timestamp, HH:MM, with the seconds where they matter. */
+export function formatClock(unixSeconds: number, seconds = false): string {
+  return seconds ? formatTime(unixSeconds) : formatTime(unixSeconds).slice(0, 5);
+}
+
 /** Axis tick label for a unix timestamp, chosen by the range being drawn. */
 export function formatTick(unixSeconds: number, spanSeconds: number): string {
   const d = new Date(unixSeconds * 1000);
-  if (spanSeconds <= 2 * 3600) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (spanSeconds < 600) return formatClock(unixSeconds, true);
   if (spanSeconds <= 2 * 86400) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

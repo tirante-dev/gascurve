@@ -1,14 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getSeries } from "@/lib/api/series";
-import type { OwnerAction, Series, SeriesRange } from "@/types";
+import { clipSeries, parseTimeWindow } from "@/lib/timeWindow";
+import type { NamedRange, OwnerAction, Series, SeriesRange } from "@/types";
 import { useApi, type ApiState } from "./useApi";
 
 export const SERIES_REFETCH_MS = 60_000;
 
-/** Ranges short enough that new buckets arrive while the page is open. */
+/** How long after a selection ends its last bucket can still be filling, or a gap in it closing. */
+const WINDOW_SETTLES_S = 300;
+
+/** Ranges short enough that new buckets arrive while the page is open, and a selection that ends about now. */
 export function refetchIntervalFor(range: SeriesRange): number {
+  const window = parseTimeWindow(range);
+  if (window !== null) return Date.now() / 1000 - window.to < WINDOW_SETTLES_S ? SERIES_REFETCH_MS : 0;
   return range === "1h" || range === "24h" ? SERIES_REFETCH_MS : 0;
 }
 
@@ -67,10 +73,32 @@ export function fetchSharedSeries(network: string, range: SeriesRange, signal?: 
   return shared.promise;
 }
 
-/** The bucketed history of a range. A null network or range fetches nothing and reads as empty. */
+/** The last series that loaded, and the last of a named range, which a selection is made in and reset to. */
+type Held = { network: string; last: Series; named: Series | null };
+
+function standIn(held: Held | null, network: string | null, range: SeriesRange | null): Series | null {
+  if (held === null || held.network !== network || range === null) return null;
+  const window = parseTimeWindow(range);
+  if (window === null) return held.named?.range === (range as NamedRange) ? held.named : null;
+  return clipSeries(held.last, window) ?? (held.named === null ? null : clipSeries(held.named, window));
+}
+
+/**
+ * The bucketed history of a range. A null network or range fetches nothing and reads as empty. While a
+ * selection loads, the series it was dragged on stands in, cut to the selection, and resetting shows
+ * the range it was made in, so neither empties the page under the reader. `loading` is true throughout.
+ */
 export function useSeries(network: string | null, range: SeriesRange | null): ApiState<Series> {
   const fetcher = useCallback((signal: AbortSignal) => fetchSharedSeries(network ?? "", range ?? "1h", signal), [network, range]);
-  return useApi<Series>(network !== null && range !== null ? seriesKey(network, range) : null, fetcher, { refetchMs: range === null ? 0 : refetchIntervalFor(range) });
+  const state = useApi<Series>(network !== null && range !== null ? seriesKey(network, range) : null, fetcher, { refetchMs: range === null ? 0 : refetchIntervalFor(range) });
+  const [held, setHeld] = useState<Held | null>(null);
+  const loaded = state.data;
+  if (loaded !== null && network !== null && (held?.last !== loaded || held.network !== network)) {
+    const named = held?.network === network ? held.named : null;
+    setHeld({ network, last: loaded, named: loaded.range === "custom" ? named : loaded });
+  }
+  const data = useMemo(() => loaded ?? standIn(held, network, range), [loaded, held, network, range]);
+  return useMemo(() => ({ ...state, data }), [state, data]);
 }
 
 /**

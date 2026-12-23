@@ -37,6 +37,11 @@ export function tipBars(blocks: readonly BlockPoint[]): TipBar[] {
   return bars;
 }
 
+/** When the newest bar ends, in unix seconds: the moment the bars count back from. */
+export function tipBarsEnd(blocks: readonly BlockPoint[]): number {
+  return blocks.length === 0 ? 0 : (Math.floor(blocks[blocks.length - 1].ts / TIP_BAR_S) + 1) * TIP_BAR_S;
+}
+
 /** Below this a tip is quoted in wei: wallets that only mean to outbid zero tip 1 or 10 wei. */
 const WEI_BELOW = 100_000n;
 

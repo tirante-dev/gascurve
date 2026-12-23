@@ -2,9 +2,10 @@
 // ring against the wall clock, and which range its chart is set to. Pure, so the chart component is only
 // a renderer and the axis, domain and range control are testable without a DOM.
 
-import { isSeriesRange, SERIES_RANGES } from "@/lib/api/series";
-import { liveNow, placeOf, type BlockPlaces } from "@/lib/smoothing";
-import type { BlockPoint, SeriesRange } from "@/types";
+import { isNamedRange, isSeriesRange, SERIES_RANGES } from "@/lib/api/series";
+import { liveNow, NO_PLACES, placeOf, type BlockPlaces } from "@/lib/smoothing";
+import { isTimeWindow } from "@/lib/timeWindow";
+import type { BlockPoint, NamedRange, SeriesRange } from "@/types";
 import { gasScale, weiToGweiNumber } from "@/utils/format";
 
 /** The span the hero reaches back over, in seconds of block timestamp. */
@@ -37,6 +38,12 @@ export function heroChartData(blocks: readonly BlockPoint[], places: BlockPlaces
     out.push({ x, number: b.number, ts: b.ts, fee: weiToGweiNumber(b.baseFee), gasUsed: b.gasUsed });
   }
   return out;
+}
+
+/** The moment a live chart's axis counts back from, in seconds: what heroChartData places blocks against. */
+export function heroClock(blocks: readonly BlockPoint[], places: BlockPlaces | undefined, nowMs: number): number {
+  const newest = blocks[blocks.length - 1];
+  return liveNow(nowMs, newest === undefined ? undefined : placeOf(places ?? NO_PLACES, newest));
 }
 
 /**
@@ -218,13 +225,21 @@ export function throughputTick(value: number, axis: ThroughputAxis): string {
   return axis.decimals === 0 ? Math.round(scaled).toLocaleString("en-US") : scaled.toFixed(axis.decimals);
 }
 
-/** The range the hero's chart draws: the live block ring, or one of the ranges the api serves buckets
- * for. Live is the default and the fallback. */
+/** The ranges the control offers: the live block ring, then those the api serves buckets for. */
+export type NamedHeroRange = "live" | NamedRange;
+
+/** The range every chart draws: one of the control's, or a span selected on a chart. Live is the
+ * default and the fallback. */
 export type HeroRange = "live" | SeriesRange;
 
-export const HERO_RANGES: readonly HeroRange[] = ["live", ...SERIES_RANGES];
+export const HERO_RANGES: readonly NamedHeroRange[] = ["live", ...SERIES_RANGES];
 
-export const HERO_RANGE_LABELS: Record<HeroRange, string> = { live: "Live", "1h": "1h", "24h": "24h", "7d": "7d", "30d": "30d", "90d": "90d", all: "All" };
+export const HERO_RANGE_LABELS: Record<NamedHeroRange, string> = { live: "Live", "1h": "1h", "24h": "24h", "7d": "7d", "30d": "30d", "90d": "90d", all: "All" };
+
+/** A range as a caption names it: "24h". A selection's own dates are already beside its Reset control. */
+export function rangeLabel(range: HeroRange): string {
+  return isTimeWindow(range) ? "the selected time" : HERO_RANGE_LABELS[range as NamedHeroRange];
+}
 
 /** Where the chosen range is kept, so a reload comes back to the same view. */
 export const HERO_RANGE_KEY = "gascurve:hero-range";
@@ -233,18 +248,22 @@ export function isHeroRange(value: string): value is HeroRange {
   return value === "live" || isSeriesRange(value);
 }
 
+function isNamedHeroRange(value: string): value is NamedHeroRange {
+  return value === "live" || isNamedRange(value);
+}
+
 /** The range this browser last chose, or Live when it chose none, stored something else, or has no
  * storage to read at all. */
-export function readHeroRange(): HeroRange {
+export function readHeroRange(): NamedHeroRange {
   try {
     const stored = window.localStorage.getItem(HERO_RANGE_KEY);
-    return stored !== null && isHeroRange(stored) ? stored : "live";
+    return stored !== null && isNamedHeroRange(stored) ? stored : "live";
   } catch {
     return "live";
   }
 }
 
-export function storeHeroRange(range: HeroRange): void {
+export function storeHeroRange(range: NamedHeroRange): void {
   try {
     window.localStorage.setItem(HERO_RANGE_KEY, range);
   } catch {
@@ -258,6 +277,9 @@ const listeners = new Set<() => void>();
  * so a browser that refuses storage still switches ranges. */
 let current: HeroRange | null = null;
 
+/** The range a selection was made in, which is what resetting it goes back to. */
+let base: NamedHeroRange | null = null;
+
 export function heroRange(): HeroRange {
   if (current === null) current = readHeroRange();
   return current;
@@ -267,10 +289,27 @@ export function heroRangeOnServer(): HeroRange {
   return "live";
 }
 
+/** Moves every chart to `range`. A selection is not stored: it names a moment, and the next visit
+ * should not open on one that has long passed. */
 export function setHeroRange(range: HeroRange): void {
+  if (isNamedHeroRange(range)) {
+    base = range;
+    storeHeroRange(range);
+  } else if (base === null) {
+    base = readHeroRange();
+  }
   current = range;
-  storeHeroRange(range);
   for (const listener of listeners) listener();
+}
+
+/** The range a selection resets to: the last one the control was on. */
+export function heroBaseRange(): NamedHeroRange {
+  return base ?? readHeroRange();
+}
+
+/** Drops the selection, back to the range it was made in. */
+export function resetHeroRange(): void {
+  setHeroRange(heroBaseRange());
 }
 
 /** Subscribes to the range: a choice made in another tab arrives as a storage event, so the two agree. */
@@ -278,7 +317,9 @@ export function subscribeHeroRange(onChange: () => void): () => void {
   listeners.add(onChange);
   const onStorage = (event: StorageEvent) => {
     if (event.key !== null && event.key !== HERO_RANGE_KEY) return;
-    current = readHeroRange();
+    base = readHeroRange();
+    // A selection made here is this tab's own: only what it resets to follows the other tab.
+    if (current === null || isNamedHeroRange(current)) current = base;
     onChange();
   };
   window.addEventListener("storage", onStorage);

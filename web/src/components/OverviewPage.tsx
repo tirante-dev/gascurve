@@ -4,8 +4,9 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { useLiveFrame } from "@/hooks/useSmoothedLive";
 import { useTicker } from "@/hooks/useTicker";
-import { heroSpan } from "@/lib/hero";
-import { pageHref } from "@/lib/pages";
+import { heroClock, heroSpan } from "@/lib/hero";
+import { pageHref, searchWithRange } from "@/lib/pages";
+import { isTimeWindow } from "@/lib/timeWindow";
 import { formatTipPrice, formatTokenAmount, roundCountdown, shareOf, tokenAmountNumber } from "@/lib/pga";
 import { targetValues } from "@/lib/smoothing";
 import type { Activity, ActivityWindow, FastFeed, LiveSnapshot, OwnerAction } from "@/types";
@@ -14,7 +15,7 @@ import { FeeGauge, type GaugeTip } from "./FeeGauge";
 import { HeroChartPanel, RESYNC_COPY, WAITING_COPY } from "./LiveHero";
 import { PageLead, useNetworkShell, type NetworkShellValue } from "./NetworkShell";
 import { Figure, Label, StatusPill } from "./primitives";
-import { TimeZoomControls, TimeZoomProvider, type TimeDomain } from "./TimeZoom";
+import { RangeSelection, TimeZoomControls, type TimeDomain } from "./TimeZoom";
 
 const TIPPER_QUANTILES = [
   ["p25", 0.25],
@@ -170,7 +171,9 @@ function OverviewBody({
   // A tile is a link, so its dollars are plain text: a HoverNote's focusable figure cannot sit inside an anchor.
   const price = freshUsdPrice(snapshot.ethUsd, Date.parse(snapshot.sampledAt));
   const series = range === "live" ? null : seriesState.data;
-  const zoomDomain: TimeDomain | null = range === "live" ? (frame.blocks.length >= 2 ? [-heroSpan(), 0] : null) : series && series.points.length >= 2 ? [series.from, series.to] : null;
+  const zoomDomain: TimeDomain | null = range === "live" ? (frame.blocks.length >= 2 ? [-heroSpan(), 0] : null) : series && series.points.length > 0 ? [series.from, series.to] : null;
+  // A selection goes with the link, so a tile opened in a new tab shows the same span.
+  const search = isTimeWindow(range) ? searchWithRange("", range) : "";
   return (
     <>
       <div className="vw-card vw-lit p-5">
@@ -179,7 +182,7 @@ function OverviewBody({
             <FeeGauge baseFeeGwei={v.baseFeeGwei} floorGwei={formatGwei(snapshot.minBaseFee)} multiplier={v.multiplier} exponent={v.exponent} tip={tip} />
           </div>
           <div className="flex min-w-0 flex-col gap-3 lg:col-span-8">
-            <TimeZoomProvider key={`${name}:${range}`} domain={zoomDomain} mode={range === "live" ? "relative" : "timestamp"}>
+            <RangeSelection domain={zoomDomain} now={range === "live" ? heroClock(frame.blocks, frame.places, frame.nowMs) : undefined} resolution={series?.resolution}>
               <TimeZoomControls />
               <HeroChartPanel
                 snapshot={snapshot}
@@ -192,7 +195,7 @@ function OverviewBody({
                 seriesError={seriesState.error}
                 model={model}
               />
-            </TimeZoomProvider>
+            </RangeSelection>
             {/* Under the chart, not the gauge: beside a chart of fixed height the gauge column sets the card's height. */}
             {tip !== undefined && !tipsOff ? (
               <dl className="mt-auto grid grid-cols-2 gap-x-4 gap-y-3 border-t border-hairline pt-3 text-sm">
@@ -212,7 +215,7 @@ function OverviewBody({
 
       <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Tile
-          href={pageHref(name, "base-fee")}
+          href={pageHref(name, "base-fee", undefined, search)}
           title="Base fee"
           value={formatGweiFixed(v.baseFeeGwei)}
           ch={FIXED_WIDTH_CH.gwei}
@@ -220,10 +223,10 @@ function OverviewBody({
           hints={[`${formatMultiplierFixed(v.multiplier)}× the floor, x ${v.exponent.toFixed(4)}`, v.gasPerSecond60 === null ? "Load, 60 s: n/a" : `Load, 60 s: ${formatGasPerSecond(v.gasPerSecond60)}`]}
         />
         {tipsOff ? (
-          <Tile href={pageHref(name, "priority-fees")} title="Priority fees" value="Off" hints={["This chain does not collect tips now"]} />
+          <Tile href={pageHref(name, "priority-fees", undefined, search)} title="Priority fees" value="Off" hints={["This chain does not collect tips now"]} />
         ) : (
           <Tile
-            href={pageHref(name, "priority-fees")}
+            href={pageHref(name, "priority-fees", undefined, search)}
             title="Priority fees"
             value={minute ? formatEth(minute.tipsWei, { unit: false }) : "n/a"}
             ch={minute ? TILE_AMOUNT_CH : undefined}
@@ -231,9 +234,9 @@ function OverviewBody({
             hints={[minute ? withUsd("Tips, last 60 s", weiToEthNumber(minute.tipsWei), price) : "Tips, last 60 s", minute ? `${shareOf(minute.tipped, minute.txs)} tipping, ${shareOf(minute.tipsWei, minute.feesWei)} of fees` : "Collecting the first minute"]}
           />
         )}
-        {snapshot.fastFeed ? <FastFeedTile href={pageHref(name, "fast-feed")} feed={snapshot.fastFeed} price={price} /> : null}
+        {snapshot.fastFeed ? <FastFeedTile href={pageHref(name, "fast-feed", undefined, search)} feed={snapshot.fastFeed} price={price} /> : null}
         <Tile
-          href={pageHref(name, "fees")}
+          href={pageHref(name, "fees", undefined, search)}
           title="Fee flows"
           value={minute ? formatEth(minute.feesWei, { unit: false }) : "n/a"}
           ch={minute ? TILE_AMOUNT_CH : undefined}

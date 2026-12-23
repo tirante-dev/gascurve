@@ -108,7 +108,7 @@ export function coverageNote(series: ActivitySeries): string | null {
 
 const MINUTE = 60;
 const DAY = 86_400;
-const TICK_STEPS = [15 * MINUTE, 3_600, 3 * 3_600, 6 * 3_600, 12 * 3_600, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY];
+const TICK_STEPS = [MINUTE, 2 * MINUTE, 5 * MINUTE, 15 * MINUTE, 3_600, 3 * 3_600, 6 * 3_600, 12 * 3_600, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY];
 const MAX_TICKS = 6;
 
 /**

@@ -2,21 +2,22 @@
 
 import { useMemo } from "react";
 import { feedTotals } from "@/lib/pgaHistory";
+import { parseTimeWindow } from "@/lib/timeWindow";
 import type { LiveSnapshot, OwnerAction, PricerModel } from "@/types";
 import { formatGas, formatGasPerSecond, formatInteger, freshUsdPrice } from "@/utils/format";
 import { ConstraintCards } from "./ConstraintCards";
 import { FeeFlows } from "./FeeFlows";
 import { L1Section } from "./L1Section";
 import { LiveHero } from "./LiveHero";
-import { PageLead, useNetworkShell } from "./NetworkShell";
+import { mergeActions, PageLead, useNetworkShell } from "./NetworkShell";
 import { OwnerActionTimeline } from "./OwnerActionTimeline";
 import { HowItWorksLink } from "./PageHeader";
-import { FeedCard, PgaHistory, rangePhrase, useKeptActivity } from "./PgaHistory";
+import { ActivitySelection, FeedCard, PgaHistory, seriesPhrase, useKeptActivity } from "./PgaHistory";
 import { PricerEquation } from "./PricerEquation";
 import { FastFeedCard, PriorityFees } from "./PriorityFees";
 import { Prose, Section } from "./primitives";
 import { SeriesCharts } from "./SeriesCharts";
-import { TimeZoomControls, TimeZoomProvider, type TimeDomain } from "./TimeZoom";
+import { RangeSelection, TimeZoomControls, type TimeDomain } from "./TimeZoom";
 
 export function ModelSummary({ model, snapshot, network, displayName }: { model: PricerModel; snapshot: Pick<LiveSnapshot, "model" | "legacy"> | null; network: string; displayName: string }) {
   if (model === "legacy") {
@@ -72,15 +73,28 @@ export function ParameterChangeNotice({ action }: { action: OwnerAction | null }
   );
 }
 
-/** The zoom window every history chart on a page shares: the loaded range, end to end. */
+/** The owner actions the page lists: all of them, or those in the span selected on a chart. */
+function useListedActions(): OwnerAction[] | null {
+  const { range, series, actions } = useNetworkShell();
+  return useMemo(() => {
+    const window = parseTimeWindow(range);
+    if (window === null) return actions;
+    // The list holds only the newest actions; the series carries every one in its window.
+    const known = series.data === null ? actions : mergeActions(actions, series.data.ownerActions);
+    return known?.filter((a) => Date.parse(a.at) >= window.from * 1000 && Date.parse(a.at) < window.to * 1000) ?? null;
+  }, [range, series.data, actions]);
+}
+
+/** The axis every history chart on a page shares: the loaded range, end to end. */
 function useHistoryDomain(): TimeDomain | null {
   const { series } = useNetworkShell();
-  return useMemo<TimeDomain | null>(() => (series.data && series.data.points.length >= 2 ? [series.data.from, series.data.to] : null), [series.data]);
+  return useMemo<TimeDomain | null>(() => (series.data && series.data.points.length > 0 ? [series.data.from, series.data.to] : null), [series.data]);
 }
 
 export function BaseFeePage() {
-  const { name, displayName, smooth, status, model, snapshot, live, changed, history, series, actions, actionsState, info } = useNetworkShell();
+  const { name, displayName, smooth, status, model, snapshot, live, changed, range, history, series, actionsState, info } = useNetworkShell();
   const domain = useHistoryDomain();
+  const actions = useListedActions();
   return (
     <>
       <PageLead title="Base fee">What the {displayName} pricer charges per unit of gas, why, and how it moved.</PageLead>
@@ -105,16 +119,16 @@ export function BaseFeePage() {
         </Prose>
       </Section>
 
-      <TimeZoomProvider key={`${name}:${history}`} domain={domain}>
+      <RangeSelection domain={domain} resolution={series.data?.resolution}>
         <Section id="history" title="History">
           {series.error ? <p className="mb-3 text-sm text-critical">Could not load history: {series.error}</p> : null}
           <TimeZoomControls className="mb-3" />
           <SeriesCharts network={name} range={history} series={series.data} loading={series.loading} model={model} />
         </Section>
-      </TimeZoomProvider>
+      </RangeSelection>
 
       <Section id="owner" title="Owner actions">
-        <OwnerActionTimeline actions={actions} explorerUrl={info?.explorerUrl} loading={actionsState.loading} error={actionsState.error} />
+        <OwnerActionTimeline actions={actions} explorerUrl={info?.explorerUrl} loading={actionsState.loading} error={actionsState.error} selected={parseTimeWindow(range) !== null} />
       </Section>
     </>
   );
@@ -156,7 +170,7 @@ export function FastFeedPage() {
   const nowMs = snapshot ? Date.parse(snapshot.sampledAt) : 0;
   const ethUsd = snapshot?.ethUsd ?? null;
   // Labelled by the range the loaded series is for, so a range still loading never borrows the next one's name.
-  const inRange = useMemo(() => (series?.fastFeed ? { phrase: rangePhrase(series.range), ...feedTotals(series.fastFeed) } : null), [series]);
+  const inRange = useMemo(() => (series?.fastFeed ? { phrase: seriesPhrase(series), ...feedTotals(series.fastFeed) } : null), [series]);
   return (
     <>
       <PageLead title="Fast Feed">Paid early access to the sequencer&apos;s transaction feed: tickets sold on chain in rounds, at a price that moves from round to round.</PageLead>
@@ -170,8 +184,11 @@ export function FastFeedPage() {
       {error && !series?.fastFeed ? <p className="py-4 text-sm text-critical">Could not load ticket history: {error}</p> : null}
       {series?.fastFeed ? (
         <Section id="fast-feed-history" title="Ticket sales">
+          <ActivitySelection series={series}>
           {error ? <p className="mb-3 text-sm text-critical">Could not load ticket history: {error}</p> : null}
-          <FeedCard series={series} feed={series.fastFeed} price={freshUsdPrice(ethUsd, nowMs)} />
+            <TimeZoomControls />
+            <FeedCard series={series} feed={series.fastFeed} price={freshUsdPrice(ethUsd, nowMs)} />
+          </ActivitySelection>
         </Section>
       ) : null}
     </>
@@ -184,7 +201,7 @@ export function FeesPage() {
   return (
     <>
       <PageLead title="Fee flows">Where the fees went, and what posting batches to L1 cost against what posters paid.</PageLead>
-      <TimeZoomProvider key={`${name}:${history}`} domain={domain}>
+      <RangeSelection domain={domain} resolution={series.data?.resolution}>
         <Section id="fees" title="Fee flows">
           {series.error ? <p className="mb-3 text-sm text-critical">Could not load history: {series.error}</p> : null}
           <TimeZoomControls className="mb-3" />
@@ -193,7 +210,7 @@ export function FeesPage() {
         <Section id="l1" title="L1">
           <L1Section network={name} range={history} snapshot={snapshot} series={series.data} />
         </Section>
-      </TimeZoomProvider>
+      </RangeSelection>
     </>
   );
 }

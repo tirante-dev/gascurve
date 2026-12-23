@@ -338,6 +338,25 @@ describe("NetworkShell's tabs, range and old links", () => {
     expect(window.location.search).toBe("?range=7d");
   });
 
+  it("opens a copied selection, filters the owner actions to it and carries it to every tab until it is reset", async () => {
+    routeParams = { network: "robinhood" };
+    const action = (block: number, at: number): OwnerAction => ({ block, at: new Date(at * 1000).toISOString(), txHash: `0x${block}`, method: `method${block}`, selector: "0x1", args: {} });
+    liveOwnerActions = [action(3, 5000), action(2, 1500), action(1, 500)];
+    window.history.replaceState(null, "", "/robinhood/base-fee?range=1000..2000");
+    show("robinhood");
+    expect(heroRange()).toBe("1000..2000");
+    expect(screen.getAllByText(/Showing/).length).toBeGreaterThan(0);
+    expect(screen.getByText("method2")).toBeInTheDocument();
+    expect(screen.queryByText("method1")).toBeNull();
+    expect(screen.queryByText("method3")).toBeNull();
+    expect(screen.getByRole("link", { name: "Fee flows" })).toHaveAttribute("href", "/robinhood/fees?range=1000..2000");
+    for (const button of within(screen.getByRole("group", { name: "Time range for every chart" })).getAllByRole("button")) expect(button).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(screen.getAllByRole("button", { name: "Reset selection" })[0]);
+    expect(heroRange()).toBe("live");
+    expect(window.location.search).toBe("?range=live");
+    expect(screen.getByText("method1")).toBeInTheDocument();
+  });
+
   it("waits for the first sample on the tip and Fast Feed pages", () => {
     pagePath = "/priority-fees";
     const { unmount } = show("robinhood", <PriorityFeesPage />);

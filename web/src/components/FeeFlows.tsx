@@ -100,7 +100,7 @@ export function feeTotals(series: Pick<Series, "from" | "to" | "resolution" | "p
   const width = bucketSeconds(series.resolution, series.points);
   const kinds = partialKinds(series.points, { to: series.to, step: width });
   const complete = series.points.filter((point) => completenessOf(point) === "complete");
-  const completeSpan = series.resolution === "block" && complete.length > 0 ? complete[complete.length - 1].t - complete[0].t + 1 : complete.length * width;
+  const completeSpan = (series.resolution === "block" || series.resolution === "1s") && complete.length > 0 ? complete[complete.length - 1].t - complete[0].t + 1 : complete.length * width;
   const requestedSpan = Math.max(0, series.to - series.from);
   const partialBuckets = series.points.filter((point) => completenessOf(point) === "partial").length;
   const unknownBuckets = series.points.filter((point) => completenessOf(point) === "unknown").length;
@@ -303,7 +303,7 @@ export function FeeFlows({ network, range, snapshot, series, explorerUrl, model 
         {totals && series && series.points.length > 0 ? (
           <>
             <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-5">
-              <Stat label={series.range === "all" ? `${incomplete ? "Indexed fees" : "Fees"} since ${formatDateTime(series.from)}` : `${incomplete ? "Indexed fees" : "Fees"} in last ${series.range}`} value={formatSignificant(totals.total, 4)} unit="ETH" size="sm" hint={usdLine(totals.total, ethUsd, clock, 4, USD_PLACEMENT[0])} />
+              <Stat label={series.range === "all" ? `${incomplete ? "Indexed fees" : "Fees"} since ${formatDateTime(series.from)}` : `${incomplete ? "Indexed fees" : "Fees"} in ${series.range === "custom" ? "the selected time" : `last ${series.range}`}`} value={formatSignificant(totals.total, 4)} unit="ETH" size="sm" hint={usdLine(totals.total, ethUsd, clock, 4, USD_PLACEMENT[0])} />
               <Stat
                 label="Daily run rate"
                 value={totals.perDay === null ? "n/a" : formatSignificant(totals.perDay, 4)}

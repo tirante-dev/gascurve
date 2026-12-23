@@ -1,6 +1,7 @@
 // Transactions and tips for the mock world, derived from each block's gas so every view of a block agrees.
 
-import type { Activity, ActivityRange, ActivitySeries, ActivityWindow, BlockActivity, BlockPoint, FastFeed } from "@/types";
+import { isTimeWindow, parseTimeWindow } from "@/lib/timeWindow";
+import type { Activity, ActivityRange, ActivitySeries, ActivityWindow, BlockActivity, BlockPoint, FastFeed, NamedRange } from "@/types";
 
 const TX_GAS = 45_000;
 const HOUR_S = 3_600;
@@ -67,7 +68,7 @@ export function mockFastFeed(now: number): FastFeed {
   };
 }
 
-const RANGE_STEPS: Record<ActivityRange, [duration: number, step: number, resolution: string]> = {
+const RANGE_STEPS: Record<NamedRange, [duration: number, step: number, resolution: string]> = {
   "1h": [HOUR_S, 60, "1m"],
   "24h": [24 * HOUR_S, 900, "15m"],
   "7d": [7 * 24 * HOUR_S, HOUR_S, "1h"],
@@ -82,17 +83,29 @@ function stepWindow(step: number, roll: number): ActivityWindow {
   return windowOf([block], step / 4);
 }
 
+/** [start, end) of a request, its step and the resolution it is read at. A selection widens to whole steps. */
+function askedSteps(range: ActivityRange, now: number): { start: number; end: number; step: number; resolution: string } {
+  const window = parseTimeWindow(range);
+  if (window === null) {
+    const [duration, step, resolution] = RANGE_STEPS[range as NamedRange];
+    return { start: Math.floor((now - duration) / step) * step, end: now + 1, step, resolution };
+  }
+  const span = window.to - window.from;
+  const [, step, resolution] = RANGE_STEPS[span <= 2 * HOUR_S ? "1h" : span <= 48 * HOUR_S ? "24h" : span <= 14 * 24 * HOUR_S ? "7d" : span <= 60 * 24 * HOUR_S ? "30d" : "90d"];
+  return { start: Math.floor(window.from / step) * step, end: Math.min(now + 1, Math.ceil(window.to / step) * step), step, resolution };
+}
+
 /**
  * The activity history of a range, as the api merges it. The oldest twelfth of the longest ranges is
  * unknown, the way history stored before receipts were aggregated reads until it is backfilled.
  */
 export function mockActivitySeries(range: ActivityRange, now: number, roll: (i: number) => number): ActivitySeries {
-  const [duration, step, resolution] = RANGE_STEPS[range];
-  const start = Math.floor((now - duration) / step) * step;
+  const { start, end, step, resolution } = askedSteps(range, now);
+  const duration = end - start;
   const points: ActivitySeries["points"] = [];
   const unknownBefore = duration >= 30 * 24 * HOUR_S ? start + duration / 12 : start;
   let [blocks, knownBlocks] = [0, 0];
-  for (let t = start; t <= now; t += step) {
+  for (let t = start; t < end; t += step) {
     const n = step * 4;
     blocks += n;
     if (t < unknownBefore) {
@@ -109,7 +122,7 @@ export function mockActivitySeries(range: ActivityRange, now: number, roll: (i: 
     revenue: (BigInt(feed.price) * 3n).toString(), priceMin: feed.price, priceMax: (BigInt(feed.price) + 1_000_000_000_000n).toString(),
   }));
   return {
-    range, resolution, step, start, end: now + 1, points, blocks, knownBlocks,
+    range: isTimeWindow(range) ? "custom" : (range as NamedRange), resolution, step, start, end, points, blocks, knownBlocks,
     total: latest,
     topContracts: latest === null || latest.tipped === 0 ? [] : [
       { address: "0x65050a9b7e5075a2ba5ced7b1b64ee66262c40dc", txs: Math.round(latest.txs * 0.2), tipped: Math.round(latest.tipped * 0.3), gasUsed: 5_000_000, tipsWei: ((BigInt(latest.tipsWei) * 34n) / 100n).toString() },

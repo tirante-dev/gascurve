@@ -19,6 +19,7 @@ type activityRange struct {
 	resolution string
 	step       time.Duration
 	cache      string
+	fixed      *timeWindow // a selected window, nil for a range ending now
 }
 
 var activityRanges = map[string]activityRange{
@@ -43,19 +44,37 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	now := s.now()
+	win, err := parseWindow(r, now)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
 	raw := r.URL.Query().Get("range")
 	if raw == "" {
 		raw = rangeDay
 	}
 	rng, ok := activityRanges[raw]
+	if win != nil {
+		rng, ok = activityWindowRange(*win, now), true
+	}
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_request", "range must be one of "+rangeNames)
 		return
 	}
 	var out *model.ActivitySeries
-	err := s.store.WithSnapshotTx(r.Context(), func(store db.Store) error {
+	err = s.store.WithSnapshotTx(r.Context(), func(store db.Store) error {
 		var err error
-		out, err = buildActivitySeries(r.Context(), store, n.ChainID, rng, s.now())
+		out, err = buildActivitySeries(r.Context(), store, n.ChainID, rng, now)
+		// Minute records are pruned before the quarter hours folded from them, so a window the minutes
+		// cannot vouch for is read again from the quarters, and answered with whichever knows more of it.
+		if err != nil || win == nil || rng.resolution != db.Resolution1m || out.KnownBlocks == out.Blocks {
+			return err
+		}
+		quarters, err := buildActivitySeries(r.Context(), store, n.ChainID, activityRanges[rangeDay].within(*win, now), now)
+		if err == nil && quarters.KnownBlocks*out.Blocks > out.KnownBlocks*quarters.Blocks {
+			out = quarters
+		}
 		return err
 	})
 	if err != nil {
@@ -150,10 +169,13 @@ func readSpan(resolution string, step time.Duration) time.Duration {
 	return time.Duration(steps * int64(step))
 }
 
-// activityWindow is [from, to) and the step of a range ending now. The all range starts at the step
-// holding the first bucket with blocks, never at 1970, and is empty (from equal to to) before there is
-// one; a span too long for its step at maxActivitySteps takes allSpanStep instead.
+// activityWindow is [from, to) and the step of the window selected, or of a range ending now. The all
+// range starts at the step holding the first bucket with blocks, never at 1970, and is empty (from
+// equal to to) before there is one; a span too long for its step at maxActivitySteps takes allSpanStep instead.
 func activityWindow(ctx context.Context, store db.Store, chainID uint64, rng activityRange, now time.Time) (from, to time.Time, step time.Duration, err error) {
+	if rng.fixed != nil {
+		return rng.fixed.from, rng.fixed.to, rng.step, nil
+	}
 	to, step = now.Truncate(time.Second).Add(time.Second), rng.step
 	if rng.duration > 0 {
 		return epochFloor(now.Add(-rng.duration), step), to, step, nil

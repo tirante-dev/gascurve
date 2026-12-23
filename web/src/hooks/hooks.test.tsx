@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BlockPoint, LiveSnapshot, OwnerAction, Series } from "@/types";
+import type { BlockPoint, LiveSnapshot, OwnerAction, Series, SeriesRange } from "@/types";
 import { SOCKET_OPEN, type SocketLike } from "@/lib/api/ws";
 
 const pushMock = vi.fn();
@@ -528,7 +528,7 @@ describe("useApi and useSeries", () => {
     const series = (range: string): Series => ({ range: range as Series["range"], resolution: "5s", from: 0, to: 0, constraintSets: [], ownerActions: [], points: [] });
     getSeriesMock.mockImplementation(async (_n: unknown, range: string) => series(range));
     const { result, rerender } = renderHook(({ range }) => useSeries("robinhood", range), {
-      initialProps: { range: "1h" as Series["range"] },
+      initialProps: { range: "1h" as SeriesRange },
     });
     expect(result.current.loading).toBe(true);
     await flush();
@@ -645,7 +645,7 @@ describe("useApi and useSeries", () => {
 
   it("asks for nothing at all without a range, which is how the hero says it is live", async () => {
     getSeriesMock.mockResolvedValue({ range: "24h", resolution: "1m", from: 0, to: 0, constraintSets: [], ownerActions: [], points: [] });
-    const { result, rerender } = renderHook(({ range }) => useSeries("robinhood", range), { initialProps: { range: null as Series["range"] | null } });
+    const { result, rerender } = renderHook(({ range }) => useSeries("robinhood", range), { initialProps: { range: null as SeriesRange | null } });
     expect(getSeriesMock).not.toHaveBeenCalled();
     expect(result.current.data).toBeNull();
     expect(result.current.loading).toBe(false);
@@ -778,5 +778,51 @@ describe("useDocumentVisible", () => {
     expect(result.current).toBe(false);
     act(() => setHidden(false));
     expect(result.current).toBe(true);
+  });
+});
+
+describe("useSeries across a selection", () => {
+  const point = (t: number) => ({ t, baseFeeAvg: "1" }) as unknown as Series["points"][number];
+  const hour: Series = {
+    range: "1h", resolution: "5s", from: 0, to: 3600, constraintSets: [], ownerActions: [],
+    points: Array.from({ length: 720 }, (_, i) => point(i * 5)),
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetSharedSeries();
+    getSeriesMock.mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("cuts the series in hand to the selection until its own arrives, and shows the range again on reset", async () => {
+    let answer: (s: Series) => void = () => undefined;
+    getSeriesMock.mockImplementation((_n: unknown, range: string) => (range === "1h" ? Promise.resolve(hour) : new Promise<Series>((resolve) => (answer = resolve))));
+    const { result, rerender } = renderHook(({ network, range }) => useSeries(network, range), { initialProps: { network: "robinhood", range: "1h" as SeriesRange } });
+    await flush();
+    expect(result.current.data).toBe(hour);
+
+    rerender({ network: "robinhood", range: "600..1200" });
+    expect(result.current.loading).toBe(true);
+    expect(result.current.data).toMatchObject({ range: "custom", from: 600, to: 1200 });
+    expect(result.current.data?.points).toHaveLength(120);
+
+    const exact: Series = { ...hour, range: "custom", from: 600, to: 1200, resolution: "1s", points: [point(600), point(601)] };
+    await act(async () => answer(exact));
+    expect(result.current.data).toBe(exact);
+    expect(result.current.loading).toBe(false);
+
+    rerender({ network: "robinhood", range: "1h" });
+    expect(result.current.data).toBe(hour);
+    rerender({ network: "robinhood", range: "7d" });
+    expect(result.current.data).toBeNull();
+    rerender({ network: "arbitrum-one", range: "600..1200" });
+    expect(result.current.data).toBeNull();
+  });
+
+  it("keeps refetching a selection that ends about now, and leaves a settled one alone", () => {
+    const now = Math.floor(Date.now() / 1000);
+    expect(refetchIntervalFor(`${now - 600}..${now}`)).toBe(60_000);
+    expect(refetchIntervalFor(`${now - 7200}..${now - 3600}`)).toBe(0);
   });
 });

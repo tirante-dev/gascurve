@@ -707,7 +707,7 @@ func TestSeriesPosterGasFeeDestinations(t *testing.T) {
 	if p.PosterGas == nil || *p.PosterGas != 767 || p.ComputeGasPerSecond == nil || *p.ComputeGasPerSecond != 421_949 || p.FeesWei != "8469537776000" || p.FloorFeesWei == nil || *p.FloorFeesWei != "8438980000000" || *p.SurplusFeesWei != "15190164000" || *p.PosterFeesWei != "15367612000" {
 		t.Fatalf("block destination split: %+v", p)
 	}
-	steps, _, _ := stepDown([]db.Block{b}, nil, now)
+	steps, _, _ := stepDown([]db.Block{b}, nil, now, stepDownWidth)
 	stepped := steps[0]
 	if stepped.PosterGas == nil || *stepped.PosterGas != 767 || stepped.PosterFeesWei == nil || *stepped.PosterFeesWei != "15367612000" {
 		t.Fatalf("step destination split: %+v", stepped)
@@ -777,7 +777,7 @@ func TestUnknownHistoryIsNull(t *testing.T) {
 		t.Fatalf("block points: %+v", pts)
 	}
 	// Stepping down folds unknown blocks into an unknown split.
-	if p, _, _ := stepDown([]db.Block{{TS: now, BaseFee: db.WeiFromUint64(1), PredictedBaseFee: db.NullWeiFromUint64(1), ConstraintBips: pq.Int64Array{}}, {TS: now, BaseFee: db.WeiFromUint64(1), PredictedBaseFee: db.NullWeiFromUint64(1)}}, nil, now); len(p) != 1 || p[0].FloorFeesWei != nil {
+	if p, _, _ := stepDown([]db.Block{{TS: now, BaseFee: db.WeiFromUint64(1), PredictedBaseFee: db.NullWeiFromUint64(1), ConstraintBips: pq.Int64Array{}}, {TS: now, BaseFee: db.WeiFromUint64(1), PredictedBaseFee: db.NullWeiFromUint64(1)}}, nil, now, stepDownWidth); len(p) != 1 || p[0].FloorFeesWei != nil {
 		t.Fatalf("step down with an unknown block: %+v", p)
 	}
 }
@@ -1244,14 +1244,17 @@ func TestHelpers(t *testing.T) {
 		t.Fatal("int64s keeps null and empty apart")
 	}
 	sets := []db.ConstraintSet{{ID: 1, EffectiveAt: now.Add(-2 * time.Hour)}, {ID: 2, EffectiveAt: now.Add(-time.Hour)}, {ID: 3, EffectiveAt: now}}
-	if got := setsInForce(sets, now.Add(-90*time.Minute)); len(got) != 3 || got[0].ID != 1 {
+	if got := setsInForce(sets, now.Add(-90*time.Minute), now.Add(time.Second)); len(got) != 3 || got[0].ID != 1 {
 		t.Fatalf("in force: %+v", got)
 	}
-	if got := setsInForce(sets, now.Add(time.Hour)); len(got) != 1 || got[0].ID != 3 {
+	if got := setsInForce(sets, now.Add(time.Hour), now.Add(2*time.Hour)); len(got) != 1 || got[0].ID != 3 {
 		t.Fatalf("latest only: %+v", got)
 	}
-	if got := setsInForce(sets, now.Add(-3*time.Hour)); len(got) != 3 {
+	if got := setsInForce(sets, now.Add(-3*time.Hour), now.Add(time.Second)); len(got) != 3 {
 		t.Fatalf("all: %+v", got)
+	}
+	if got := setsInForce(sets, now.Add(-3*time.Hour), now); len(got) != 2 {
+		t.Fatalf("a set from the end of the window on: %+v", got)
 	}
 	if multiplierBips(bigInt(30), bigInt(0)) != 0 || multiplierBips(bigInt(30), bigInt(10)) != 30_000 {
 		t.Fatal("multiplierBips")
@@ -1616,7 +1619,7 @@ func TestMissingTimelineLocatesRangesAmongBlockPoints(t *testing.T) {
 	}
 
 	// Stepping down carries the highest block of each step, so the range lands on the same two steps.
-	steps, numbers, _ := stepDown(blocks, nil, now)
+	steps, numbers, _ := stepDown(blocks, nil, now, stepDownWidth)
 	if len(steps) != 2 || numbers[0] != 99 || numbers[1] != 110 {
 		t.Fatalf("step watermarks: %+v %v", steps, numbers)
 	}

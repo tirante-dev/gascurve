@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ACTIVITY_RANGES, getActivity, isActivityRange } from "./activity";
+import { ACTIVITY_RANGES, getActivity } from "./activity";
 import { getBatches } from "./batches";
 import { getConstraints, getOwnerActions } from "./constraints";
 import { getL1 } from "./l1";
@@ -23,9 +23,18 @@ describe("endpoint modules", () => {
     await getActivity("arbitrum-one", "90d", { fetchImpl });
     expect(calledUrl(fetchImpl)).toBe("http://localhost:8080/api/v1/networks/arbitrum-one/activity?range=90d");
     expect(ACTIVITY_RANGES).toEqual(["1h", "24h", "7d", "30d", "90d", "all"]);
-    expect(isActivityRange("7d")).toBe(true);
-    expect(isActivityRange("all")).toBe(true);
-    expect(isActivityRange("2h")).toBe(false);
+  });
+
+  it("ask for a selection by its bounds, and refuse an answer that ignored them", async () => {
+    const custom = jsonFetch({ range: "custom", points: [] });
+    const paths = ["series", "activity", "batches", "l1"] as const;
+    for (const [i, get] of ([getSeries, getActivity, getBatches, getL1] as const).entries()) {
+      const fetchImpl = jsonFetch({ range: "custom", points: [] });
+      await get("robinhood", "100..400", { fetchImpl });
+      expect(calledUrl(fetchImpl)).toBe(`http://localhost:8080/api/v1/networks/robinhood/${paths[i]}?from=100&to=400`);
+      await expect(get("robinhood", "100..400", { fetchImpl: jsonFetch({ range: "1h", points: [] }) })).rejects.toThrow("does not serve selected time ranges");
+    }
+    await expect(getSeries("robinhood", "7d", { fetchImpl: custom })).resolves.toMatchObject({ range: "custom" });
   });
 
   it("call the documented paths", async () => {

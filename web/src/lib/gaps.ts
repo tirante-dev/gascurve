@@ -23,15 +23,15 @@ export const BLOCK_GAP_S = 30;
 /** Fallback spacing when neither the resolution nor the points say what one is. */
 export const DEFAULT_STEP_SECONDS = 60;
 
-/** The spacing points of each resolution arrive at. A per-block range carries one point per block, so
- * it is judged by the block rule instead of by a bucket width. */
-const STEP_SECONDS: Record<SeriesResolution, number> = { block: BLOCK_GAP_S, "5s": 5, "1m": 60, "15m": 900, "1h": 3600 };
+/** The spacing points of each resolution arrive at. A range read block by block, or folded only into
+ * their own seconds, skips the seconds with no block, so it is judged by the block rule. */
+const STEP_SECONDS: Record<SeriesResolution, number> = { block: BLOCK_GAP_S, "1s": BLOCK_GAP_S, "5s": 5, "1m": 60, "15m": 900, "1h": 3600 };
 
 /**
  * The width of one bucket at each resolution, a different question from how far apart two points may be
  * before the space is a gap: a per-block range's bucket is one second while its threshold is BLOCK_GAP_S.
  */
-const BUCKET_SECONDS: Record<SeriesResolution, number> = { block: 1, "5s": 5, "1m": 60, "15m": 900, "1h": 3600 };
+const BUCKET_SECONDS: Record<SeriesResolution, number> = { block: 1, "1s": 1, "5s": 5, "1m": 60, "15m": 900, "1h": 3600 };
 
 function known(table: Record<SeriesResolution, number>, resolution: string | undefined): number | null {
   if (resolution === undefined) return null;

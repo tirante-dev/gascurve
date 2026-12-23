@@ -254,6 +254,17 @@ describe("a chart on a page of its own", () => {
     expect(replaceMock).toHaveBeenCalledWith("/robinhood/charts/base-fee?range=1h", { scroll: false });
   });
 
+  it("asks for a selection the URL names, carries it to the other charts and resets to the range before it", async () => {
+    query = "range=7d";
+    const { rerender } = render(<ChartDetail network="robinhood" chart="fee-flows" />);
+    query = "range=1788679200..1788679800";
+    rerender(<ChartDetail network="robinhood" chart="fee-flows" />);
+    expect(seriesCalls.at(-1)).toEqual(["robinhood", "1788679200..1788679800"]);
+    expect(screen.getByRole("link", { name: "Gas/s" }).getAttribute("href")).toContain("range=1788679200..1788679800");
+    await userEvent.click(screen.getByRole("button", { name: "Reset selection" }));
+    expect(replaceMock).toHaveBeenCalledWith("/robinhood/charts/base-fee?range=7d", { scroll: false });
+  });
+
   it("asks for no buckets at all while the base fee is on Live", () => {
     query = "range=live";
     const { container } = render(<ChartDetail network="robinhood" chart="base-fee" />);
