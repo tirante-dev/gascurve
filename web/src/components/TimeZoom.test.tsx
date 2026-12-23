@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { memo, useState } from "react";
-import { describe, expect, it, vi } from "vitest";
-import { TimeZoomControls, TimeZoomProvider, TimeZoomSurface, useTimeZoomChart } from "./TimeZoom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { heroRange, setHeroRange } from "@/lib/hero";
+import { RangeSelection, TimeZoomControls, TimeZoomProvider, TimeZoomSurface, useTimeZoomChart } from "./TimeZoom";
 
 function Driver({ renders, onChartMove }: { renders?: () => void; onChartMove?: () => void }) {
   const zoom = useTimeZoomChart();
@@ -143,5 +144,96 @@ describe("TimeZoom", () => {
     );
     expect(screen.getByText("no zoom")).toBeInTheDocument();
     expect(screen.queryByText(/Drag across/)).toBeNull();
+  });
+});
+
+describe("RangeSelection", () => {
+  beforeEach(() => setHeroRange("24h"));
+
+  it("filters the shared range to the dragged span, narrows it again and resets to the range it was made in", () => {
+    const { rerender } = render(
+      <RangeSelection domain={[1000, 2000]}>
+        <TimeZoomControls />
+        <Driver />
+      </RangeSelection>,
+    );
+    expect(screen.getByText(/Drag across a time chart to filter/)).toBeInTheDocument();
+    const surface = chartSurface();
+    drag(surface, 20, 60);
+    expect(heroRange()).toBe("1200..1600");
+    expect(screen.getByText(/Showing/)).toHaveTextContent("(6.7 min)");
+
+    rerender(
+      <RangeSelection domain={[1200, 1600]}>
+        <TimeZoomControls />
+        <Driver />
+      </RangeSelection>,
+    );
+    drag(surface, 0, 50);
+    expect(heroRange()).toBe("1200..1400");
+    fireEvent.click(screen.getByRole("button", { name: "Reset selection" }));
+    expect(heroRange()).toBe("24h");
+  });
+
+  it("takes neither a click nor a double click on an unfiltered chart for a selection", () => {
+    render(
+      <RangeSelection domain={[1000, 2000]}>
+        <Driver />
+      </RangeSelection>,
+    );
+    const surface = chartSurface();
+    drag(surface, 20, 22);
+    fireEvent.doubleClick(surface);
+    expect(heroRange()).toBe("24h");
+    drag(surface, 20, 60);
+    fireEvent.doubleClick(surface);
+    expect(heroRange()).toBe("24h");
+  });
+
+  it("never selects past now on an axis that runs on to the end of a round", () => {
+    const now = Math.ceil(Date.now() / 1000);
+    render(
+      <RangeSelection domain={[now - 10_000, now + 10_000]}>
+        <Driver />
+      </RangeSelection>,
+    );
+    drag(chartSurface(), 25, 90);
+    const [from, to] = heroRange().split("..").map(Number);
+    expect(from).toBeGreaterThanOrEqual(now - 5_001);
+    expect(from).toBeLessThan(now - 4_990);
+    expect(to).toBeGreaterThanOrEqual(now);
+    expect(to).toBeLessThan(now + 30);
+  });
+
+  it("pins a live chart to the clock at the end of the drag", () => {
+    setHeroRange("live");
+    const at = (now: number) => (
+      <RangeSelection domain={[-100, 0]} now={now}>
+        <Driver />
+      </RangeSelection>
+    );
+    const { rerender } = render(at(5000));
+    const surface = chartSurface();
+    fireEvent.pointerDown(surface, { button: 0, pointerId: 1, clientX: 20, clientY: 50 });
+    rerender(at(5002));
+    fireEvent.pointerUp(surface, { pointerId: 1, clientX: 60, clientY: 50 });
+    expect(heroRange()).toBe("4922..4962");
+  });
+
+  it("drives a page's own range when given one, and leaves the shared range alone", () => {
+    const onSelect = vi.fn();
+    const onReset = vi.fn();
+    render(
+      <RangeSelection domain={[0, 100_000]} resolution="1m" range="100..100000" onSelect={onSelect} onReset={onReset}>
+        <TimeZoomControls />
+        <Driver />
+      </RangeSelection>,
+    );
+    const surface = chartSurface();
+    drag(surface, 50, 54);
+    expect(onSelect).toHaveBeenCalledWith("50000..54000");
+    fireEvent.click(screen.getByRole("button", { name: "Reset selection" }));
+    expect(onReset).toHaveBeenCalledTimes(1);
+    expect(heroRange()).toBe("24h");
   });
 });

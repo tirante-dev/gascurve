@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
@@ -180,5 +181,74 @@ func TestRoundPointsStayInOrder(t *testing.T) {
 		if got[i].T <= got[i-1].T {
 			t.Fatalf("round %d at %d, round %d at %d", got[i-1].Round, got[i-1].T, got[i].Round, got[i].T)
 		}
+	}
+}
+
+func TestFastFeedWindow(t *testing.T) {
+	end := now.Truncate(time.Hour).Add(time.Hour)
+	s := feedStore(t, 100, end)
+	at := func(round uint64) time.Time { return end.Add(-time.Duration(101-round) * time.Hour) }
+	sale := func(block, round uint64, buyer string, tickets uint64) db.TicketPurchase {
+		return db.TicketPurchase{ChainID: historyChain, BlockNumber: block, TS: at(round).Add(time.Minute), Buyer: buyer, Round: round, Price: db.WeiFromUint64(10), Tickets: tickets}
+	}
+	if err := s.InsertTicketPurchases(context.Background(), []db.TicketPurchase{sale(1, 90, "0xa", 3), sale(2, 91, "0xa", 2), sale(3, 93, "0xb", 4), sale(4, 95, "0xc", 9)}); err != nil {
+		t.Fatal(err)
+	}
+	query := func(from, to time.Time) string { return fmt.Sprintf("?from=%d&to=%d", from.Unix(), to.Unix()) }
+
+	// From inside round 91 to inside round 93: three whole rounds, and nothing sold before or after them.
+	out, resp := fastFeed(t, s, query(at(91).Add(30*time.Minute), at(93).Add(10*time.Minute)))
+	h := out.FastFeed
+	if out.Range != "custom" || h.Extended || h.FirstRound != 91 || h.LastRound != 93 || len(h.Points) != 3 || h.Points[0].T != at(91).Unix() || h.Points[2].T != at(93).Unix() {
+		t.Fatalf("rounds touched: %s %+v", out.Range, h)
+	}
+	if tot := h.Total; tot.Rounds != 3 || tot.Tickets != 6 || tot.Revenue != "60" || tot.Renewed != 2 || tot.Buyers != 2 || tot.NewBuyers != 1 {
+		t.Fatalf("totals: %+v", tot)
+	}
+	if len(h.TopBuyers) != 2 || h.TopBuyers[0].Address != "0xb" {
+		t.Fatalf("top buyers: %+v", h.TopBuyers)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != cacheRounds {
+		t.Errorf("a settled window: cached %q", got)
+	}
+	// A window with an edge on a round's start does not take in the round that starts there.
+	if out, _ := fastFeed(t, s, query(at(92), at(93))); out.FastFeed.FirstRound != 92 || out.FastFeed.LastRound != 92 || out.FastFeed.Total.Tickets != 0 {
+		t.Fatalf("one quiet round: %+v", out.FastFeed)
+	}
+	out, resp = fastFeed(t, s, query(at(100), now.Add(time.Hour)))
+	if out.FastFeed.FirstRound != 100 || out.FastFeed.LastRound != 100 || resp.Header.Get("Cache-Control") != cacheHour {
+		t.Fatalf("the round in progress: %+v %q", out.FastFeed, resp.Header.Get("Cache-Control"))
+	}
+	if _, resp := fastFeed(t, s, "?from=10"); resp.StatusCode != 400 {
+		t.Fatalf("half a window answered %d", resp.StatusCode)
+	}
+	s.SetFailure("TicketWindow", true)
+	if _, resp := fastFeed(t, s, query(at(92), at(93))); resp.StatusCode != 500 {
+		t.Fatalf("a failing store answered %d", resp.StatusCode)
+	}
+}
+
+// Rounds were a day long until 20 and are an hour long since, so counting hours back overshoots.
+func TestWindowRoundsAcrossALengthChange(t *testing.T) {
+	const hour = int64(3600)
+	at := func(n int64) sql.NullInt64 { return sql.NullInt64{Int64: n, Valid: true} }
+	end := time.Unix(1000*hour, 0)
+	win := timeWindow{from: time.Unix(700*hour, 0), to: time.Unix(760*hour, 0)}
+	for name, c := range map[string]struct {
+		sold       db.TicketWindow
+		from, last uint64
+	}{
+		"sales inside":          {db.TicketWindow{Before: at(12), First: at(13), Last: at(15), After: at(16)}, 12, 15}, // 12 may still have been selling
+		"sales only around it":  {db.TicketWindow{Before: at(12), After: at(16)}, 12, 12},
+		"no sale at all":        {db.TicketWindow{}, 0, 0},
+		"nothing sold since it": {db.TicketWindow{Before: at(12)}, 12, 12},
+	} {
+		if from, last := windowRounds(c.sold, win, 100, end, hour); from != c.from || last != c.last {
+			t.Errorf("%s: rounds %d to %d", name, from, last)
+		}
+	}
+	// A round sold before the clock was read ends after the one it calls current.
+	if from, last := windowRounds(db.TicketWindow{First: at(100), Last: at(101)}, timeWindow{from: end.Add(-time.Minute), to: end.Add(time.Minute)}, 100, end, hour); from != 100 || last != 101 {
+		t.Errorf("past the round read: %d to %d", from, last)
 	}
 }

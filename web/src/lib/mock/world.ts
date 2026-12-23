@@ -18,9 +18,11 @@ import {
   type ConstraintState,
   type LegacyState,
 } from "@/lib/pricer";
+import { parseTimeWindow, type WindowBounds } from "@/lib/timeWindow";
 import type {
   ActivityRange,
   ActivitySeries,
+  AnsweredRange,
   BatchResolution,
   BatchSeries,
   BlockPoint,
@@ -30,6 +32,7 @@ import type {
   EthUsd,
   L1Series,
   LiveSnapshot,
+  NamedRange,
   Network,
   NetworkStatus,
   OwnerAction,
@@ -164,7 +167,7 @@ export class Demand {
 
 // `spread` is the unit the api measures a bucket's load band over: a second from the block rows for
 // the two finer resolutions, and the stored buckets one step finer for the two coarser ones.
-const RANGE_SPEC: Record<SeriesRange, { seconds: number; resolution: Series["resolution"]; span: number; spread: number }> = {
+const RANGE_SPEC: Record<NamedRange, { seconds: number; resolution: Series["resolution"]; span: number; spread: number }> = {
   "1h": { seconds: 5, resolution: "5s", span: 3600, spread: 1 },
   "24h": { seconds: 60, resolution: "1m", span: 86_400, spread: 1 },
   "7d": { seconds: 900, resolution: "15m", span: 7 * 86_400, spread: 60 },
@@ -173,7 +176,7 @@ const RANGE_SPEC: Record<SeriesRange, { seconds: number; resolution: Series["res
   all: { seconds: 3600, resolution: "1h", span: Number.POSITIVE_INFINITY, spread: 900 },
 };
 
-const BATCH_RESOLUTION: Record<SeriesRange, { seconds: number; resolution: BatchResolution }> = {
+const BATCH_RESOLUTION: Record<NamedRange, { seconds: number; resolution: BatchResolution }> = {
   "1h": { seconds: 15, resolution: "batch" },
   "24h": { seconds: 900, resolution: "15m" },
   "7d": { seconds: 900, resolution: "15m" },
@@ -181,6 +184,17 @@ const BATCH_RESOLUTION: Record<SeriesRange, { seconds: number; resolution: Batch
   "90d": { seconds: 3600, resolution: "1h" },
   all: { seconds: 3600, resolution: "1h" },
 };
+
+/** The span a request covers and the range whose resolution it is served at. */
+type Asked = { from: number; to: number; like: NamedRange; range: AnsweredRange };
+
+/** A selection aligned outwards to whole buckets, at the resolution the world's own records reach there. */
+function askedWindow({ from, to }: WindowBounds, now: number): Asked {
+  const span = to - from;
+  const like: NamedRange = from >= now - 3600 ? "1h" : span <= 36 * 3600 && from >= now - 86_400 ? "24h" : span <= 30 * 86_400 ? "30d" : "90d";
+  const { seconds } = RANGE_SPEC[like];
+  return { from: alignDown(from, seconds), to: Math.min(now, Math.ceil(to / seconds) * seconds), like, range: "custom" };
+}
 
 const RING_SIZE = 1000;
 const LIVE_TAIL_SECONDS = 120;
@@ -933,9 +947,16 @@ export class MockWorld {
     return mockFastFeedSeries(range, now);
   }
 
-  series(range: SeriesRange, now: number): Series {
-    const spec = RANGE_SPEC[range];
-    const from = range === "all" ? this.startAt : now - spec.span;
+  private asked(range: SeriesRange, now: number): Asked {
+    const window = parseTimeWindow(range);
+    if (window !== null) return askedWindow(window, now);
+    const named = range as NamedRange;
+    return { from: named === "all" ? this.startAt : now - RANGE_SPEC[named].span, to: now, like: named, range: named };
+  }
+
+  series(asked: SeriesRange, now: number): Series {
+    const { from, to, like, range } = this.asked(asked, now);
+    const spec = RANGE_SPEC[like];
     // The api serves buckets starting at or after the window's start, so the one the window opens
     // inside is left out rather than cut. A bucket is partial only at the collector's start and at now.
     const bucketsFrom = range === "all" ? from : Math.ceil(from / spec.seconds) * spec.seconds;
@@ -943,6 +964,7 @@ export class MockWorld {
     for (let i = this.records.length - 1; i >= 0; i--) {
       const r = this.records[i];
       if (r.t < bucketsFrom) break;
+      if (r.t > to || (r.t === to && to < now)) continue;
       const start = alignDown(r.t, spec.seconds);
       const acc = buckets.get(start);
       if (!acc) {
@@ -974,7 +996,7 @@ export class MockWorld {
     for (let i = this.records.length - 1; i >= 0; i--) {
       const r = this.records[i];
       if (r.t < bucketsFrom) break;
-      if (r.dt <= 0) continue;
+      if (r.dt <= 0 || r.t > to) continue;
       const at = alignDown(r.t, spec.spread);
       const unit = units.get(at) ?? { compute: 0, covered: 0 };
       units.set(at, { compute: unit.compute + r.gas - r.posterGas, covered: unit.covered + r.dt });
@@ -1037,23 +1059,23 @@ export class MockWorld {
       // collector has indexed of it. `all` reaches back to the first indexed
       // point, and to `now` alone when nothing is indexed.
       from: range === "all" ? (points[0]?.t ?? now) : from,
-      to: now,
+      to,
       spreadSeconds: spec.spread,
-      constraintSets: this.constraintSetsFor(from, now),
-      ownerActions: this.ownerActionsFor(from, now),
+      constraintSets: this.constraintSetsFor(from, to),
+      ownerActions: this.ownerActionsFor(from, to),
       points,
     };
   }
 
-  batches(range: SeriesRange, now: number): BatchSeries {
-    const spec = BATCH_RESOLUTION[range];
-    const from = range === "all" ? this.startAt : now - RANGE_SPEC[range].span;
+  batches(asked: SeriesRange, now: number): BatchSeries {
+    const { from, to, like, range } = this.asked(asked, now);
+    const spec = BATCH_RESOLUTION[like];
     const batch = this.def.batch;
     const seed = this.def.demand.seed + 9;
     const points: BatchSeries["points"] = [];
-    for (let t = alignDown(from, spec.seconds); t < now; t += spec.seconds) {
+    for (let t = alignDown(from, spec.seconds); t < to; t += spec.seconds) {
       const slot = Math.floor(t / spec.seconds);
-      const covered = Math.min(spec.seconds, now - t);
+      const covered = Math.min(spec.seconds, to - t);
       const batches = Math.max(0, Math.round((covered / batch.intervalSeconds) * (0.85 + 0.3 * hash01(seed, slot))));
       const feeWobble = 1 + 0.35 * Math.sin((2 * Math.PI * t) / 86_400 + 1) + 0.1 * (hash01(seed + 1, slot) * 2 - 1);
       const l1BaseFee = Math.round(batch.l1BaseFeeWei * feeWobble);
@@ -1067,14 +1089,14 @@ export class MockWorld {
         calldataBytes: batches * batch.calldataBytes,
       });
     }
-    return { range, resolution: spec.resolution, from: range === "all" ? (points[0]?.t ?? now) : from, to: now, points };
+    return { range, resolution: spec.resolution, from: range === "all" ? (points[0]?.t ?? now) : from, to, points };
   }
 
-  l1Series(range: SeriesRange, now: number): L1Series {
-    const spec = BATCH_RESOLUTION[range];
-    const from = range === "all" ? this.startAt : now - RANGE_SPEC[range].span;
+  l1Series(asked: SeriesRange, now: number): L1Series {
+    const { from, to, like, range } = this.asked(asked, now);
+    const spec = BATCH_RESOLUTION[like];
     const points: L1Series["points"] = [];
-    for (let t = alignDown(from, spec.seconds); t < now; t += spec.seconds) {
+    for (let t = alignDown(from, spec.seconds); t < to; t += spec.seconds) {
       const s = this.l1State(t);
       points.push({
         t,
@@ -1084,7 +1106,7 @@ export class MockWorld {
         unitsSinceUpdate: s.unitsSinceUpdate,
       });
     }
-    return { range, from: range === "all" ? (points[0]?.t ?? now) : from, to: now, points };
+    return { range, from: range === "all" ? (points[0]?.t ?? now) : from, to, points };
   }
 
   /** Exponent from the live backlogs, for tests that check consistency with the pricer. */

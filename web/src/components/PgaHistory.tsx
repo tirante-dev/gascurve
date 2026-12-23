@@ -1,16 +1,17 @@
 "use client";
 
-import { memo, useMemo } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useActivity } from "@/hooks/useActivity";
 import { useKept } from "@/hooks/useKept";
 import { formatTipPrice, shareOf } from "@/lib/pga";
-import { coverageNote, hasTipPrices, rangePhrase, timeTicks, tipRows, type TipRow } from "@/lib/pgaHistory";
+import { coverageNote, hasTipPrices, seriesPhrase, timeTicks, tipRows, type TipRow } from "@/lib/pgaHistory";
 import type { ActivityRange, ActivitySeries, EthUsd } from "@/types";
 import { formatDateTime, formatEth, formatInteger, formatSignificant, formatTick, freshUsdPrice, weiToEthNumber, withUsd } from "@/utils/format";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { Card, ChartFrame, Label, Legend, Section, Stat, TIME_AXIS_RIGHT } from "./primitives";
 import { BidLadder, TopContracts } from "./PriorityFees";
+import { RangeSelection, TimeZoomControls, TimeZoomSurface, useTimeZoomChart, type TimeDomain } from "./TimeZoom";
 import { Usd } from "./Usd";
 
 const TIPS_COLOR = "var(--series-1)";
@@ -44,35 +45,41 @@ function timeAxis(series: ActivitySeries) {
 
 const TipsChart = memo(function TipsChart({ series, rows, price }: { series: ActivitySeries; rows: TipRow[]; price: number | null }) {
   const tooltip = useMemo(() => tipTooltip(price), [price]);
+  const zoom = useTimeZoomChart();
   return (
-    <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Tips paid per ${formatStep(series.step)}, ${rangePhrase(series.range)}`}>
-      <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={rows} margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
-          <CartesianGrid vertical={false} />
-          {timeAxis(series)}
-          <YAxis tickFormatter={(v: number) => formatSignificant(v, 2)} tickLine={false} axisLine={false} width={52} />
-          <Tooltip isAnimationActive={false} content={(props) => <ChartTooltip {...props} title={stepTitle} rows={tooltip} />} />
-          <Area dataKey="tips" type="stepAfter" stroke={TIPS_COLOR} fill={TIPS_COLOR} fillOpacity={0.25} connectNulls={false} isAnimationActive={false} />
-        </ComposedChart>
-      </ResponsiveContainer>
+    <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Tips paid per ${formatStep(series.step)}, ${seriesPhrase(series)}`}>
+      <TimeZoomSurface zoom={zoom}>
+        <ResponsiveContainer width="100%" height="100%">
+          <ComposedChart data={rows} margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
+            <CartesianGrid vertical={false} />
+            {timeAxis(series)}
+            <YAxis tickFormatter={(v: number) => formatSignificant(v, 2)} tickLine={false} axisLine={false} width={52} />
+            <Tooltip isAnimationActive={false} content={(props) => <ChartTooltip {...props} title={stepTitle} rows={tooltip} />} />
+            <Area dataKey="tips" type="stepAfter" stroke={TIPS_COLOR} fill={TIPS_COLOR} fillOpacity={0.25} dot={rows.length < 3} connectNulls={false} isAnimationActive={false} />
+          </ComposedChart>
+        </ResponsiveContainer>
+      </TimeZoomSurface>
     </ChartFrame>
   );
 });
 
 const TipPriceChart = memo(function TipPriceChart({ series, rows, price }: { series: ActivitySeries; rows: TipRow[]; price: number | null }) {
   const tooltip = useMemo(() => tipTooltip(price), [price]);
+  const zoom = useTimeZoomChart();
   return (
-    <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Median and 90th percentile tip per unit of gas, ${rangePhrase(series.range)}`}>
-      <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={rows} margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
-          <CartesianGrid vertical={false} />
-          {timeAxis(series)}
-          <YAxis scale="log" domain={["auto", "auto"]} allowDataOverflow tickFormatter={gweiTick} tickLine={false} axisLine={false} width={72} />
-          <Tooltip isAnimationActive={false} content={(props) => <ChartTooltip {...props} title={stepTitle} rows={tooltip} />} />
-          <Line dataKey="p90" stroke={P90_COLOR} dot={false} connectNulls={false} isAnimationActive={false} />
-          <Line dataKey="p50" stroke={P50_COLOR} dot={false} connectNulls={false} isAnimationActive={false} />
-        </ComposedChart>
-      </ResponsiveContainer>
+    <ChartFrame height={CHART_HEIGHT} minWidth={320} label={`Median and 90th percentile tip per unit of gas, ${seriesPhrase(series)}`}>
+      <TimeZoomSurface zoom={zoom}>
+        <ResponsiveContainer width="100%" height="100%">
+          <ComposedChart data={rows} margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
+            <CartesianGrid vertical={false} />
+            {timeAxis(series)}
+            <YAxis scale="log" domain={["auto", "auto"]} allowDataOverflow tickFormatter={gweiTick} tickLine={false} axisLine={false} width={72} />
+            <Tooltip isAnimationActive={false} content={(props) => <ChartTooltip {...props} title={stepTitle} rows={tooltip} />} />
+            <Line dataKey="p90" stroke={P90_COLOR} dot={rows.length < 3} connectNulls={false} isAnimationActive={false} />
+            <Line dataKey="p50" stroke={P50_COLOR} dot={rows.length < 3} connectNulls={false} isAnimationActive={false} />
+          </ComposedChart>
+        </ResponsiveContainer>
+      </TimeZoomSurface>
     </ChartFrame>
   );
 });
@@ -98,6 +105,16 @@ function Totals({ series, ethUsd, nowMs, tips }: { series: ActivitySeries; ethUs
         </>
       ) : null}
     </div>
+  );
+}
+
+/** Makes the charts of an activity series select the page's range, over the span that series covers. */
+export function ActivitySelection({ series, children }: { series: ActivitySeries; children: ReactNode }) {
+  const domain = useMemo<TimeDomain>(() => [series.start, series.end], [series.start, series.end]);
+  return (
+    <RangeSelection domain={domain} resolution={series.resolution}>
+      {children}
+    </RangeSelection>
   );
 }
 
@@ -131,46 +148,49 @@ export function PgaHistory({
   const note = coverageNote(series);
   return (
     // The range the data is for, which trails the requested one while that loads or after it fails.
-    <Section id="tips-history" title={`Priority fees, ${rangePhrase(series.range)}`}>
+    <Section id="tips-history" title={`Priority fees, ${seriesPhrase(series)}`}>
       {error ? <p className="mb-3 text-sm text-critical">Could not load tip history: {error}</p> : null}
-      {series.points.length === 0 ? (
-        <p className="text-sm text-ink-2">No activity recorded in this range yet.</p>
-      ) : (
-        <>
-          <Totals series={series} ethUsd={ethUsd} nowMs={nowMs} tips={tips} />
-          {note ? <p className="mt-3 max-w-[65ch] text-xs text-ink-3">{note}</p> : null}
-          {tips ? (
-            <div className="mt-4 grid gap-4 lg:grid-cols-2">
-              <Card>
-                <Label>Tips paid, ETH per {formatStep(series.step)}</Label>
-                <div className="mt-3">
-                  <TipsChart series={series} rows={rows} price={price} />
-                </div>
-              </Card>
-              <Card>
-                <Label>Tip per unit of gas, median and 90th percentile</Label>
-                {hasTipPrices(rows) ? (
-                  <div className="mt-3 space-y-2">
-                    <Legend items={PRICE_LEGEND} />
-                    <TipPriceChart series={series} rows={rows} price={price} />
+      <ActivitySelection series={series}>
+        <TimeZoomControls className="mb-3" />
+        {series.points.length === 0 ? (
+          <p className="text-sm text-ink-2">No activity recorded in this range yet.</p>
+        ) : (
+          <>
+            <Totals series={series} ethUsd={ethUsd} nowMs={nowMs} tips={tips} />
+            {note ? <p className="mt-3 max-w-[65ch] text-xs text-ink-3">{note}</p> : null}
+            {tips ? (
+              <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                <Card>
+                  <Label>Tips paid, ETH per {formatStep(series.step)}</Label>
+                  <div className="mt-3">
+                    <TipsChart series={series} rows={rows} price={price} />
                   </div>
-                ) : (
-                  <p className="mt-3 text-sm text-ink-2">No tip prices to show: nobody tipped in a known step of this range.</p>
-                )}
-              </Card>
-            </div>
-          ) : null}
-          {tips && series.total ? (
-            <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-              <BidLadder minute={series.total} baseFee={baseFee} window={rangePhrase(series.range)} />
-              <Card>
-                <TopContracts contracts={series.topContracts} total={series.total} explorerUrl={explorerUrl} price={price} />
-                {series.topContracts.length === 0 ? <p className="text-sm text-ink-2">Nobody tipped in this range.</p> : null}
-              </Card>
-            </div>
-          ) : null}
-        </>
-      )}
+                </Card>
+                <Card>
+                  <Label>Tip per unit of gas, median and 90th percentile</Label>
+                  {hasTipPrices(rows) ? (
+                    <div className="mt-3 space-y-2">
+                      <Legend items={PRICE_LEGEND} />
+                      <TipPriceChart series={series} rows={rows} price={price} />
+                    </div>
+                  ) : (
+                    <p className="mt-3 text-sm text-ink-2">No tip prices to show: nobody tipped in a known step of this range.</p>
+                  )}
+                </Card>
+              </div>
+            ) : null}
+            {tips && series.total ? (
+              <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                <BidLadder minute={series.total} baseFee={baseFee} window={seriesPhrase(series)} />
+                <Card>
+                  <TopContracts contracts={series.topContracts} total={series.total} explorerUrl={explorerUrl} price={price} />
+                  {series.topContracts.length === 0 ? <p className="text-sm text-ink-2">Nobody tipped in this range.</p> : null}
+                </Card>
+              </div>
+            ) : null}
+          </>
+        )}
+      </ActivitySelection>
     </Section>
   );
 }

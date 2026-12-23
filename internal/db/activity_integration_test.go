@@ -188,7 +188,7 @@ func TestIntegrationTicketRounds(t *testing.T) {
 	if err := p.InsertTicketPurchases(ctx, sales); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := p.TicketBuyerTotals(ctx, testChain, 1); err != nil || n.Keys.Valid || n.Buyers != 3 {
+	if n, err := p.TicketBuyerTotals(ctx, testChain, 1, 9); err != nil || n.Keys.Valid || n.Buyers != 3 {
 		t.Fatalf("keys before the rescan: %+v %v", n, err)
 	}
 	if block, ok, err := p.IncompleteTicket(ctx, testChain, 2); err != nil || !ok || block != 2 {
@@ -210,7 +210,7 @@ func TestIntegrationTicketRounds(t *testing.T) {
 	if err := p.InsertTicketPurchases(ctx, sales[5:]); err != nil {
 		t.Fatal(err)
 	}
-	rounds, err := p.TicketRounds(ctx, testChain, 2, 6)
+	rounds, err := p.TicketRounds(ctx, testChain, 2, 9, 6)
 	if err != nil || len(rounds) != 2 {
 		t.Fatalf("rounds: %+v %v", rounds, err)
 	}
@@ -229,12 +229,25 @@ func TestIntegrationTicketRounds(t *testing.T) {
 	if s, err := p.TicketSpan(ctx, testChain, base.Add(9*time.Hour)); err != nil || !s.First.Valid || s.Since.Valid {
 		t.Fatalf("span with no recent sale: %+v %v", s, err)
 	}
-	if n, err := p.TicketBuyerTotals(ctx, testChain, 2); err != nil || n.Buyers != 3 || n.NewBuyers != 1 || n.Keys.Int64 != 3 {
+	if n, err := p.TicketBuyerTotals(ctx, testChain, 2, 9); err != nil || n.Buyers != 3 || n.NewBuyers != 1 || n.Keys.Int64 != 3 {
 		t.Fatalf("buyers: %+v %v", n, err)
 	}
-	buyers, err := p.TicketBuyers(ctx, testChain, 1, 2)
+	buyers, err := p.TicketBuyers(ctx, testChain, 1, 9, 2)
 	if err != nil || len(buyers) != 2 || buyers[0].Buyer != "c" || buyers[1].Buyer != "a" || buyers[1].Tickets != 5 || buyers[1].Rounds != 2 || buyers[1].Spent.String() != "70" || buyers[1].LastRound != 2 {
 		t.Fatalf("top buyers: %+v %v", buyers, err)
+	}
+	// Bounded above, round 3 and its buyer c are out of every answer.
+	if rounds, err := p.TicketRounds(ctx, testChain, 2, 3, 6); err != nil || len(rounds) != 1 || rounds[0].Round != 2 || rounds[0].Renewed != 2 {
+		t.Fatalf("rounds up to 3: %+v %v", rounds, err)
+	}
+	if n, err := p.TicketBuyerTotals(ctx, testChain, 1, 3); err != nil || n.Buyers != 2 || n.NewBuyers != 2 || n.Keys.Int64 != 2 {
+		t.Fatalf("buyers up to round 3: %+v %v", n, err)
+	}
+	if b, err := p.TicketBuyers(ctx, testChain, 1, 3, 9); err != nil || len(b) != 2 || b[0].Buyer != "a" || b[1].Buyer != "b" || b[1].Tickets != 1 {
+		t.Fatalf("top buyers up to round 3: %+v %v", b, err)
+	}
+	if w, err := p.TicketWindow(ctx, testChain, base.Add(2*time.Hour), base.Add(3*time.Hour)); err != nil || w.Before.Int64 != 1 || w.First.Int64 != 2 || w.Last.Int64 != 2 || w.After.Int64 != 3 {
+		t.Fatalf("window: %+v %v", w, err)
 	}
 	if c, err := p.SeatCost(ctx, testChain, 1, 3); err != nil || c.Rounds != 2 || c.Cost.String() != "30" {
 		t.Fatalf("seat cost: %+v %v", c, err)

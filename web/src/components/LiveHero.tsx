@@ -15,7 +15,10 @@ import {
   stableFeeAxis,
   heroRange,
   heroRangeOnServer,
+  heroClock,
   heroSpan,
+  rangeLabel,
+  resetHeroRange,
   heroTicks,
   heroTimeLabel,
   setHeroRange,
@@ -57,7 +60,7 @@ import { buildSeriesModel, bucketRowTitle, GasPerSecondChart } from "./SeriesCha
 import { FeeGauge } from "./FeeGauge";
 import { Figure, HoverNote, Label, Legend, type NoteAlign, Stat, type StatTone, StatusPill, Term, TIME_AXIS_RIGHT } from "./primitives";
 import { RangeTabs, type RangeOption } from "./RangeTabs";
-import { TimeZoomControls, TimeZoomProvider, TimeZoomSurface, useTimeZoomChart, type TimeDomain } from "./TimeZoom";
+import { RangeSelection, TimeZoomControls, TimeZoomSurface, useTimeZoomChart, type TimeDomain } from "./TimeZoom";
 
 export { SWAP_GAS, TRANSFER_GAS };
 
@@ -376,7 +379,7 @@ export const HeroThroughputPanel = memo(function HeroThroughputPanel({
   const liveRows = useMemo(() => throughputTooltipRows(liveConstraints), [liveConstraints]);
   const liveLegend = useMemo(() => liveThroughputLegend(liveConstraints), [liveConstraints]);
   const liveReadout = useMemo<ReadoutGroup[]>(() => [{ title: "second", rows: liveRows }], [liveRows]);
-  const rangeLabel = HERO_RANGE_LABELS[range];
+  const rangeText = rangeLabel(range);
   const livePeak = useMemo(() => liveThroughputPeak(points, liveConstraints), [points, liveConstraints]);
   const liveUnit = useMemo(() => throughputAxis(livePeak).unit, [livePeak]);
   const unit = live ? liveUnit : (m?.gasAxis.unit ?? "Mgas/s");
@@ -384,7 +387,7 @@ export const HeroThroughputPanel = memo(function HeroThroughputPanel({
   // reader who has never met the pricer, then the unit and the span for one who has.
   const caption = live
     ? { lead: `Network load, second by second, over the last ${heroSpan()} s`, detail: `compute gas per second across the chain \u00b7 ${unit}` }
-    : { lead: `Network load per bucket against each target in force, ${rangeLabel}`, detail: `compute gas per second \u00b7 ${unit}${m?.hasSpread === true ? ` \u00b7 min to max per ${m.spreadUnit}` : ""}` };
+    : { lead: `Network load per bucket against each target in force, ${rangeText}`, detail: `compute gas per second \u00b7 ${unit}${m?.hasSpread === true ? ` \u00b7 min to max per ${m.spreadUnit}` : ""}` };
   return (
     <>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -397,15 +400,15 @@ export const HeroThroughputPanel = memo(function HeroThroughputPanel({
         {live ? (
           <HeroThroughputChart points={points} constraints={liveConstraints} height={height} />
         ) : seriesError !== null && series === null ? (
-          <ChartBox label={`Compute gas per second over ${rangeLabel}, unavailable`} height={height}>
-            <ChartNote>Could not load {rangeLabel}: {seriesError}</ChartNote>
+          <ChartBox label={`Compute gas per second over ${rangeText}, unavailable`} height={height}>
+            <ChartNote>Could not load {rangeText}: {seriesError}</ChartNote>
           </ChartBox>
         ) : m === null ? (
-          <ChartBox label={`Compute gas per second over ${rangeLabel}, loading`} busy height={height}>
-            <ChartNote>{seriesLoading ? `Loading ${rangeLabel}.` : `No history for ${rangeLabel} yet.`}</ChartNote>
+          <ChartBox label={`Compute gas per second over ${rangeText}, loading`} busy height={height}>
+            <ChartNote>{seriesLoading ? `Loading ${rangeText}.` : `No history for ${rangeText} yet.`}</ChartNote>
           </ChartBox>
         ) : m.points.length === 0 ? (
-          <ChartBox label={`Compute gas per second over ${rangeLabel}, nothing indexed`} height={height}>
+          <ChartBox label={`Compute gas per second over ${rangeText}, nothing indexed`} height={height}>
             <ChartNote>{emptyRangeNote(m.gaps.first)}</ChartNote>
           </ChartBox>
         ) : (
@@ -430,8 +433,8 @@ export const HeroThroughputPanel = memo(function HeroThroughputPanel({
             title={bucketRowTitle}
             heading="Bucket inspector"
             selectLabel="Select a bucket to read its values"
-            caption={`Every bucket of the throughput chart over ${rangeLabel} with its rate, its band and the targets in force`}
-            summary={`Compute gas per second over ${rangeLabel}, as a table`}
+            caption={`Every bucket of the throughput chart over ${rangeText} with its rate, its band and the targets in force`}
+            summary={`Compute gas per second over ${rangeText}, as a table`}
             timeLabel="bucket"
           />
         ) : null}
@@ -587,31 +590,31 @@ export const HeroChartPanel = memo(function HeroChartPanel({
   const points = useMemo(() => (live ? heroChartData(blocks, placed, nowMs) : []), [live, blocks, placed, nowMs]);
   const data = useMemo(() => feeChartData(live ? null : series, model), [live, series, model]);
   const floorGwei = weiToGweiNumber(snapshot.minBaseFee);
-  const rangeLabel = HERO_RANGE_LABELS[range];
+  const rangeText = rangeLabel(range);
   const note = useMemo(() => bucketNote(data.markers, data.bucketSeconds), [data.markers, data.bucketSeconds]);
   return (
     <>
         {live ? (
           <Caption lead={`Base fee, block by block, over the last ${heroSpan()} s`} detail={`${formatInteger(points.length)} blocks \u00b7 ${formatGasFixed(snapshot.block.gasUsed)} in block ${formatInteger(snapshot.block.number)}`} />
         ) : (
-          <p className="text-xs text-ink-3">{feeChartCaption(rangeLabel, data.points)}</p>
+          <p className="text-xs text-ink-3">{feeChartCaption(rangeText, data.points)}</p>
         )}
         {live ? (
           <HeroChart points={points} floorGwei={floorGwei} floorText={formatGwei(snapshot.minBaseFee)} height={height} />
         ) : seriesError !== null && series === null ? (
-          <ChartBox label={`Base fee over ${rangeLabel}, unavailable`} height={height}>
-            <ChartNote>Could not load {rangeLabel}: {seriesError}</ChartNote>
+          <ChartBox label={`Base fee over ${rangeText}, unavailable`} height={height}>
+            <ChartNote>Could not load {rangeText}: {seriesError}</ChartNote>
           </ChartBox>
         ) : series === null ? (
-          <ChartBox label={`Base fee over ${rangeLabel}, loading`} busy height={height}>
-            <ChartNote>{seriesLoading ? `Loading ${rangeLabel}.` : `No history for ${rangeLabel} yet.`}</ChartNote>
+          <ChartBox label={`Base fee over ${rangeText}, loading`} busy height={height}>
+            <ChartNote>{seriesLoading ? `Loading ${rangeText}.` : `No history for ${rangeText} yet.`}</ChartNote>
           </ChartBox>
         ) : data.points.length === 0 ? (
-          <ChartBox label={feeChartLabel(rangeLabel, data.points)} height={height}>
+          <ChartBox label={feeChartLabel(rangeText, data.points)} height={height}>
             <ChartNote>{emptyRangeNote(data.gaps.first)}</ChartNote>
           </ChartBox>
         ) : (
-          <HeroHistoryChart data={data} rangeLabel={rangeLabel} height={height} />
+          <HeroHistoryChart data={data} rangeLabel={rangeText} height={height} />
         )}
         {/* The same values without a pointer: one block or bucket at a time in
             the inspector, all of them in the table. */}
@@ -634,8 +637,8 @@ export const HeroChartPanel = memo(function HeroChartPanel({
             title={bucketRowTitle}
             heading="Bucket inspector"
             selectLabel="Select a bucket to read its values"
-            caption={`Every bucket of the base fee chart over ${rangeLabel} with its average, band, floor and block count`}
-            summary={`Base fee over ${rangeLabel}, as a table`}
+            caption={`Every bucket of the base fee chart over ${rangeText} with its average, band, floor and block count`}
+            summary={`Base fee over ${rangeText}, as a table`}
             timeLabel="bucket"
           />
         )}
@@ -697,6 +700,7 @@ export function LiveHero({
       resyncing={live.resyncing}
       range={range}
       onRangeChange={setHeroRange}
+      onRangeReset={resetHeroRange}
       showRange={false}
       series={series.data}
       seriesLoading={series.loading}
@@ -722,6 +726,7 @@ export function LiveHeroView({
   resyncing = false,
   range = "live",
   onRangeChange,
+  onRangeReset,
   showRange = true,
   series = null,
   seriesLoading = false,
@@ -739,6 +744,7 @@ export function LiveHeroView({
   resyncing?: boolean;
   range?: HeroRange;
   onRangeChange?: (range: HeroRange) => void;
+  onRangeReset?: () => void;
   /** False where the page's own range bar drives the chart, so there is one control and not two. */
   showRange?: boolean;
   series?: Series | null;
@@ -767,7 +773,7 @@ export function LiveHeroView({
   const sinceBlock = Math.max(0, nowMs / 1000 - snapshot.block.ts);
   const age = sampleAge(snapshot.sampledAt, nowMs);
   const floorText = formatGwei(snapshot.minBaseFee);
-  const zoomDomain: TimeDomain | null = range === "live" ? (blocks.length >= 2 ? [-heroSpan(), 0] : null) : series && series.points.length >= 2 ? [series.from, series.to] : null;
+  const zoomDomain: TimeDomain | null = range === "live" ? (blocks.length >= 2 ? [-heroSpan(), 0] : null) : series && series.points.length > 0 ? [series.from, series.to] : null;
   return (
     <div className="vw-card vw-lit p-5">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -794,7 +800,14 @@ export function LiveHeroView({
         </div>
 
         <div className="flex flex-col gap-3 lg:col-span-8">
-          <TimeZoomProvider key={`${network}:${range}`} domain={zoomDomain} mode={range === "live" ? "relative" : "timestamp"}>
+          <RangeSelection
+            domain={zoomDomain}
+            now={range === "live" ? heroClock(blocks, places, nowMs) : undefined}
+            resolution={range === "live" ? undefined : series?.resolution}
+            range={range}
+            onSelect={onRangeChange}
+            onReset={onRangeReset}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               {showRange ? <RangeTabs options={HERO_RANGE_OPTIONS} value={range} onChange={onRangeChange ?? (() => undefined)} label="Base fee chart range" loading={range !== "live" && seriesLoading && series !== null} /> : null}
               <div className="ml-auto flex items-center gap-2">
@@ -825,7 +838,7 @@ export function LiveHeroView({
               constraints={snapshot.constraints}
               action={throughputAction}
             />
-          </TimeZoomProvider>
+          </RangeSelection>
         </div>
       </div>
     </div>

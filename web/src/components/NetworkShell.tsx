@@ -11,10 +11,11 @@ import type { SmoothedLive } from "@/hooks/useSmoothedLive";
 import { useRefreshOnOwnerAction, useSeries } from "@/hooks/useSeries";
 import { getOwnerActions } from "@/lib/api/constraints";
 import { getStatus, listNetworks } from "@/lib/api/networks";
-import { heroRange, heroRangeOnServer, setHeroRange, subscribeHeroRange, type HeroRange } from "@/lib/hero";
+import { heroRange, heroRangeOnServer, resetHeroRange, setHeroRange, subscribeHeroRange, type HeroRange } from "@/lib/hero";
 import { latestConstraintAction } from "@/lib/ownerActions";
 import { historyRange, legacyAnchorHref, pageFromPath, pageHref, PAGES, rangeFromSearch, searchWithRange, type PageId } from "@/lib/pages";
 import { siteNetwork } from "@/lib/seo";
+import { parseTimeWindow } from "@/lib/timeWindow";
 import type { LiveSnapshot, LiveStatus, Network, OwnerAction, PricerModel, Series, SeriesRange } from "@/types";
 import { canonicalNetworkName, findNetwork, isUnknownNetwork, matchingNetworkStatus, networkPricerModel } from "@/utils/network";
 import { DataFooter } from "./DataFooter";
@@ -24,6 +25,7 @@ import { HowItWorksLink, PageHeader } from "./PageHeader";
 import { Reserve, StatusPill } from "./primitives";
 import { RangeTabs } from "./RangeTabs";
 import { ThemeToggle } from "./ThemeToggle";
+import { SelectedWindow } from "./TimeZoom";
 
 /** How often the REST owner-action list is revalidated; the socket carries new ones in between. */
 export const OWNER_ACTION_REFETCH_MS = 300_000;
@@ -122,12 +124,14 @@ const LIVE_CAPTION = "Live: last 2 min, history: last 1h · times local";
 
 /** The one range control and the one statement of what the times mean, on every page. */
 function RangeBar({ range, onChange, status, loading }: { range: HeroRange; onChange: (range: HeroRange) => void; status: LiveStatus; loading: boolean }) {
+  const window = parseTimeWindow(range);
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
       <RangeTabs options={HERO_RANGE_OPTIONS} value={range} onChange={onChange} label="Time range for every chart" loading={loading} />
       <div className="flex flex-wrap items-center gap-2">
         {/* The server renders Live and the browser may restore another range: the reserve keeps that swap in place. */}
-        <span className="text-xs text-ink-3">
+        {window !== null ? <SelectedWindow window={window} onReset={resetHeroRange} announce /> : null}
+        <span className={`text-xs text-ink-3 ${window === null ? "" : "hidden"}`}>
           <Reserve widest={LIVE_CAPTION} className="lg:text-right">{range === "live" ? LIVE_CAPTION : "Times local"}</Reserve>
         </span>
         {/* First on its own row below lg, so the caption's reserved width trails off the end rather than

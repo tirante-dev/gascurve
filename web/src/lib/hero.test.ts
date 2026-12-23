@@ -262,6 +262,26 @@ describe("the hero range", () => {
     expect(seen).toEqual(["24h", "30d"]);
   });
 
+  it("holds a selection for this visit only, and resets it to the range it was made in", async () => {
+    window.localStorage.setItem(HERO_RANGE_KEY, "7d");
+    vi.resetModules();
+    const fresh = await import("./hero");
+    fresh.setHeroRange("100..200");
+    expect(fresh.heroRange()).toBe("100..200");
+    expect(window.localStorage.getItem(HERO_RANGE_KEY)).toBe("7d");
+    expect(fresh.isHeroRange("100..200")).toBe(true);
+    expect(fresh.rangeLabel("7d")).toBe("7d");
+    expect(fresh.rangeLabel("100..200")).toBe("the selected time");
+    // Another tab moving to 30d changes what this one resets to, not what it is looking at.
+    const stop = fresh.subscribeHeroRange(() => undefined);
+    window.localStorage.setItem(HERO_RANGE_KEY, "30d");
+    window.dispatchEvent(new StorageEvent("storage", { key: HERO_RANGE_KEY, newValue: "30d" }));
+    expect(fresh.heroRange()).toBe("100..200");
+    fresh.resetHeroRange();
+    expect(fresh.heroRange()).toBe("30d");
+    stop();
+  });
+
   it("still switches range in a browser that refuses storage, it just does not remember", () => {
     const storage = Object.getOwnPropertyDescriptor(window, "localStorage");
     Object.defineProperty(window, "localStorage", {

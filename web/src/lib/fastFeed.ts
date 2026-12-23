@@ -1,4 +1,4 @@
-import type { ActivityRange, FastFeed, FastFeedHistory, SeatCost, TicketSale } from "@/types";
+import type { AnsweredRange, FastFeed, FastFeedHistory, SeatCost, TicketSale } from "@/types";
 import { formatInteger, formatPercent, toBigInt } from "@/utils/format";
 import { roundCountdown, tokenAmountNumber } from "./pga";
 import { rangePhrase } from "./pgaHistory";
@@ -20,8 +20,19 @@ export function roundRows(h: FastFeedHistory): RoundRow[] {
   }));
 }
 
-/** What a history covers: its range, or how many rounds it reached back for when the range held too few. */
-export function historyPhrase(range: ActivityRange, h: FastFeedHistory): string {
+/** The axis of the round chart, and the time a drag on it selects. A bar is drawn centred on its round's
+ * start, so the selection runs half a bar later than the axis: dragging over a bar picks that round. */
+export function roundAxis(rows: readonly RoundRow[], roundSeconds: number): { axis: [number, number]; selects: [number, number] } | null {
+  if (rows.length === 0) return null;
+  const half = (rows[0].rounds * roundSeconds) / 2;
+  const last = rows[rows.length - 1];
+  const [start, end] = [rows[0].t, last.t + last.rounds * roundSeconds];
+  return { axis: [start - half, end], selects: [start, end + half] };
+}
+
+/** What a history covers: its range, the rounds a selection touched, or how many it reached back for when the range held too few. */
+export function historyPhrase(range: AnsweredRange, h: FastFeedHistory): string {
+  if (range === "custom") return h.firstRound === h.lastRound ? `round ${formatInteger(h.lastRound)}` : `rounds ${formatInteger(h.firstRound)} to ${formatInteger(h.lastRound)}`;
   return h.extended ? `last ${formatInteger(h.total.rounds)} rounds` : rangePhrase(range);
 }
 

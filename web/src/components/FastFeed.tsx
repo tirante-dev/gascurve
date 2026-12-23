@@ -3,13 +3,14 @@
 import { memo, useMemo, type ReactNode } from "react";
 import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useTicker } from "@/hooks/useTicker";
-import { mergeSales, pricedSeats, priceMove, roundRows, salePhase, type RoundRow } from "@/lib/fastFeed";
+import { mergeSales, pricedSeats, priceMove, roundAxis, roundRows, salePhase, type RoundRow } from "@/lib/fastFeed";
 import { formatTokenAmount, roundCountdown, shareOf, tokenAmountNumber } from "@/lib/pga";
 import { timeTicks } from "@/lib/pgaHistory";
 import type { EthUsd, FastFeed, FastFeedHistory, TicketSale } from "@/types";
 import { formatAgo, formatDateTime, formatInteger, formatPercent, formatSignificant, formatTick, formatUsd, freshUsdPrice, isEthPriced, shortAddress, withUsd } from "@/utils/format";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { Card, ChartFrame, Label, Legend, Stat, Term, TIME_AXIS_RIGHT, type NoteAlign } from "./primitives";
+import { RangeSelection, TimeZoomControls, TimeZoomSurface, useTimeZoomChart } from "./TimeZoom";
 import { Usd } from "./Usd";
 
 const TICKETS_COLOR = "var(--series-4)";
@@ -191,24 +192,27 @@ function roundNote(row: Record<string, unknown>): string {
 
 const RoundsChart = memo(function RoundsChart({ history, rows, target, phrase, price }: { history: FastFeedHistory; rows: RoundRow[]; target: number | null; phrase: string; price: number | null }) {
   const tooltip = useMemo(() => roundTooltip(history.token, price), [history.token, price]);
+  const zoom = useTimeZoomChart();
   const start = rows[0].t;
-  const last = rows[rows.length - 1];
-  const end = last.t + last.rounds * history.roundSeconds;
+  const axis = roundAxis(rows, history.roundSeconds)?.axis;
+  const end = axis?.[1] ?? start;
   const priced = rows.filter((r) => r.priceMax !== null).length;
   return (
     <ChartFrame height={240} minWidth={320} label={`Fast Feed tickets sold and ticket price by round, ${phrase}`}>
-      <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={rows} barCategoryGap="15%" margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
-          <CartesianGrid vertical={false} />
-          <XAxis dataKey="t" type="number" domain={[start - (rows[0].rounds * history.roundSeconds) / 2, end]} ticks={timeTicks(start, end)} interval={0} tickFormatter={(t: number) => formatTick(t, end - start)} tickLine axisLine={false} height={18} />
-          <YAxis yAxisId="tickets" allowDecimals={false} domain={[0, (max: number) => Math.max(max, target ?? 0)]} tickLine={false} axisLine={false} width={40} />
-          <YAxis yAxisId="price" orientation="right" tickFormatter={(v: number) => formatSignificant(v, 3)} tickLine={false} axisLine={false} width={56} />
-          <Tooltip isAnimationActive={false} cursor={{ fillOpacity: 0.12 }} content={(props) => <ChartTooltip {...props} title={formatDateTime} rows={tooltip} note={roundNote} />} />
-          <Bar yAxisId="tickets" dataKey="tickets" fill={TICKETS_COLOR} fillOpacity={0.6} isAnimationActive={false} />
-          {target === null ? null : <ReferenceLine yAxisId="tickets" y={target} stroke="var(--ink-2)" strokeDasharray="4 3" />}
-          <Line yAxisId="price" dataKey="priceMax" type="step" stroke={PRICE_COLOR} strokeWidth={2} dot={priced === 1 ? { r: 3 } : false} connectNulls isAnimationActive={false} />
-        </ComposedChart>
-      </ResponsiveContainer>
+      <TimeZoomSurface zoom={zoom}>
+        <ResponsiveContainer width="100%" height="100%">
+          <ComposedChart data={rows} barCategoryGap="15%" margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
+            <CartesianGrid vertical={false} />
+            <XAxis dataKey="t" type="number" domain={axis} ticks={timeTicks(start, end)} interval={0} tickFormatter={(t: number) => formatTick(t, end - start)} tickLine axisLine={false} height={18} />
+            <YAxis yAxisId="tickets" allowDecimals={false} domain={[0, (max: number) => Math.max(max, target ?? 0)]} tickLine={false} axisLine={false} width={40} />
+            <YAxis yAxisId="price" orientation="right" tickFormatter={(v: number) => formatSignificant(v, 3)} tickLine={false} axisLine={false} width={56} />
+            <Tooltip isAnimationActive={false} cursor={{ fillOpacity: 0.12 }} content={(props) => <ChartTooltip {...props} title={formatDateTime} rows={tooltip} note={roundNote} />} />
+            <Bar yAxisId="tickets" dataKey="tickets" fill={TICKETS_COLOR} fillOpacity={0.6} isAnimationActive={false} />
+            {target === null ? null : <ReferenceLine yAxisId="tickets" y={target} stroke="var(--ink-2)" strokeDasharray="4 3" />}
+            <Line yAxisId="price" dataKey="priceMax" type="step" stroke={PRICE_COLOR} strokeWidth={2} dot={priced === 1 ? { r: 3 } : false} connectNulls isAnimationActive={false} />
+          </ComposedChart>
+        </ResponsiveContainer>
+      </TimeZoomSurface>
     </ChartFrame>
   );
 });
@@ -221,28 +225,31 @@ export function RoundsCard({ history, target, phrase, quote }: { history: FastFe
   const folded = rows.length > 0 && rows[0].rounds > 1;
   const revenue = tokenAmountNumber(total.revenue, decimals);
   return (
-    <Card>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <Label>Tickets and price{folded ? `, averaged over ${formatInteger(rows[0].rounds)} rounds` : ""}</Label>
-        <span className="num text-xs text-ink-2">
-          {formatInteger(total.tickets)} tickets, {withUsd(`${formatTokenAmount(total.revenue, decimals)} ${token}`, revenue, price)}
-        </span>
-      </div>
-      {total.tickets === 0 ? (
-        <p className="mt-3 text-sm text-ink-2">No tickets were sold in these rounds.</p>
-      ) : (
-        <div className="mt-3 space-y-2">
-          <Legend
-            items={[
-              { label: "tickets sold, left axis", color: TICKETS_COLOR, kind: "rect" },
-              ...(target === null ? [] : [{ label: "target now", color: "var(--ink-2)", kind: "dash" as const }]),
-              { label: `${folded ? "highest ticket price" : "ticket price"}, ${token}, right axis`, color: PRICE_COLOR },
-            ]}
-          />
-          <RoundsChart history={history} rows={rows} target={target} phrase={phrase} price={price} />
+    <RangeSelection domain={roundAxis(rows, history.roundSeconds)?.selects ?? null} resolution="1h">
+      <Card>
+        <TimeZoomControls className="mb-3" />
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <Label>Tickets and price{folded ? `, averaged over ${formatInteger(rows[0].rounds)} rounds` : ""}</Label>
+          <span className="num text-xs text-ink-2">
+            {formatInteger(total.tickets)} tickets, {withUsd(`${formatTokenAmount(total.revenue, decimals)} ${token}`, revenue, price)}
+          </span>
         </div>
-      )}
-    </Card>
+        {total.tickets === 0 ? (
+          <p className="mt-3 text-sm text-ink-2">No tickets were sold in these rounds.</p>
+        ) : (
+          <div className="mt-3 space-y-2">
+            <Legend
+              items={[
+                { label: "tickets sold, left axis", color: TICKETS_COLOR, kind: "rect" },
+                ...(target === null ? [] : [{ label: "target now", color: "var(--ink-2)", kind: "dash" as const }]),
+                { label: `${folded ? "highest ticket price" : "ticket price"}, ${token}, right axis`, color: PRICE_COLOR },
+              ]}
+            />
+            <RoundsChart history={history} rows={rows} target={target} phrase={phrase} price={price} />
+          </div>
+        )}
+      </Card>
+    </RangeSelection>
   );
 }
 

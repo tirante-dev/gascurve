@@ -3,9 +3,17 @@
 
 export type PricerModel = "constraints" | "legacy" | "unknown";
 
-export type SeriesRange = "1h" | "24h" | "7d" | "30d" | "90d" | "all";
+export type NamedRange = "1h" | "24h" | "7d" | "30d" | "90d" | "all";
 
-export type SeriesResolution = "block" | "5s" | "1m" | "15m" | "1h";
+/** A span selected on a chart, in unix seconds. See lib/timeWindow. */
+export type TimeWindow = `${number}..${number}`;
+
+/** What a history view can be asked for. The api answers a TimeWindow as the range "custom". */
+export type SeriesRange = NamedRange | TimeWindow;
+
+export type AnsweredRange = NamedRange | "custom";
+
+export type SeriesResolution = "block" | "1s" | "5s" | "1m" | "15m" | "1h";
 
 /** Whether a series bucket's aggregates include every block in its span. */
 export type SeriesCompleteness = "complete" | "partial" | "unknown";
@@ -196,10 +204,9 @@ export type FastFeedHistory = {
 };
 
 /** `fastFeed` is null on a chain without a ticket contract, or before its sales have been read. */
-export type FastFeedSeries = { range: ActivityRange; fastFeed: FastFeedHistory | null };
+export type FastFeedSeries = { range: AnsweredRange; fastFeed: FastFeedHistory | null };
 
-/** The ranges /activity serves, each read at one bucket resolution and merged into its step. */
-/** The same six ranges as the series: one range control drives every page. */
+/** The same ranges as the series: one range control drives every page. */
 export type ActivityRange = SeriesRange;
 
 /** One step of activity history. `activity` is null when a block in the step has no aggregated receipts. */
@@ -215,7 +222,7 @@ export type TicketSeries = { token: string; decimals: number; points: TicketPoin
  * of `blocks`, so a range with gaps reads as partial rather than low.
  */
 export type ActivitySeries = {
-  range: ActivityRange;
+  range: AnsweredRange;
   resolution: string;
   /** Seconds per point. */
   step: number;
@@ -334,7 +341,7 @@ export type OwnerAction = {
 };
 
 export type Series = {
-  range: SeriesRange;
+  range: AnsweredRange;
   resolution: SeriesResolution;
   /**
    * The window the range asked for, in unix seconds: the axis's own extent,

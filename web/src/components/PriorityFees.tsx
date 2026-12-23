@@ -2,11 +2,12 @@
 
 import { memo, useMemo } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { formatTipPrice, shareOf, TIP_BAR_S, TIP_WINDOW_S, tipBars, tipOverBase, type TipBar } from "@/lib/pga";
+import { formatTipPrice, shareOf, TIP_BAR_S, TIP_WINDOW_S, tipBars, tipBarsEnd, tipOverBase, type TipBar } from "@/lib/pga";
 import type { ActivityWindow, BlockPoint, ContractActivity, LiveSnapshot } from "@/types";
 import { formatEth, formatInteger, formatSignificant, formatUsd, freshUsdPrice, shortAddress, weiToEthNumber, withUsd } from "@/utils/format";
 import { ChartTooltip, type TooltipRow } from "./ChartTooltip";
 import { Card, ChartFrame, Label, Section, Stat, Term, TIME_AXIS_RIGHT } from "./primitives";
+import { RangeSelection, TimeZoomSurface, useTimeZoomChart, type TimeDomain } from "./TimeZoom";
 import { Usd } from "./Usd";
 
 const TIP_COLOR = "var(--series-1)";
@@ -19,6 +20,9 @@ function tipTooltip(price: number | null): TooltipRow[] {
     { label: "transactions tipped", value: (r) => `${formatInteger(Number(r.tipped))} of ${formatInteger(Number(r.txs))}` },
   ];
 }
+
+/** Each bar is drawn across its own two seconds, so the frame ends where the newest one does. */
+const BAR_DOMAIN: TimeDomain = [-TIP_WINDOW_S, 0];
 
 const barTitle = (x: number) => (x === 0 ? "now" : `${-x} s ago`);
 
@@ -40,7 +44,7 @@ export function BidLadder({ minute, baseFee, window = "last 60 s" }: { minute: A
   return (
     <Card>
       <Label>
-        <Term lines={["the tip you need to bid more than this share of tipping transactions", `tips are per unit of gas, on top of the base fee, from blocks of the ${window}`]}>{`What to bid, ${window}`}</Term>
+        <Term lines={["the tip you need to bid more than this share of tipping transactions", "tips are per unit of gas, on top of the base fee, from the blocks of that time"]}>{`What to bid, ${window}`}</Term>
       </Label>
       {minute?.tipPrice ? (
         <table className="mt-3 w-full text-sm">
@@ -71,17 +75,20 @@ export function BidLadder({ minute, baseFee, window = "last 60 s" }: { minute: A
 const TipChart = memo(function TipChart({ bars, price }: { bars: TipBar[]; price: number | null }) {
   const total = bars.reduce((sum, b) => sum + b.tips, 0);
   const rows = useMemo(() => tipTooltip(price), [price]);
+  const zoom = useTimeZoomChart();
   return (
     <ChartFrame height={200} minWidth={320} label={`Tips paid over the last ${TIP_WINDOW_S} seconds, ${formatSignificant(total, 3)} millionths of an ETH in all`}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={bars} barCategoryGap="20%" margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
-          <CartesianGrid vertical={false} />
-          <XAxis dataKey="x" tickFormatter={(x: number) => (x === 0 ? "now" : `${x} s`)} ticks={[-90, -60, -30, 0]} interval={0} tickLine axisLine={false} height={18} />
-          <YAxis tickFormatter={(v: number) => (v >= 1000 ? `${formatSignificant(v / 1000, 3)}k` : formatSignificant(v, 3))} tickLine={false} axisLine={false} width={44} />
-          <Tooltip isAnimationActive={false} cursor={{ fillOpacity: 0.12 }} content={(props) => <ChartTooltip {...props} title={barTitle} rows={rows} />} />
-          <Bar dataKey="tips" fill={TIP_COLOR} radius={[3, 3, 0, 0]} isAnimationActive={false} />
-        </BarChart>
-      </ResponsiveContainer>
+      <TimeZoomSurface zoom={zoom}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={bars} barCategoryGap="20%" margin={{ top: 8, right: TIME_AXIS_RIGHT, bottom: 2, left: 0 }}>
+            <CartesianGrid vertical={false} />
+            <XAxis dataKey="x" tickFormatter={(x: number) => (x === 0 ? "now" : `${x} s`)} ticks={[-90, -60, -30, 0]} interval={0} tickLine axisLine={false} height={18} />
+            <YAxis tickFormatter={(v: number) => (v >= 1000 ? `${formatSignificant(v / 1000, 3)}k` : formatSignificant(v, 3))} tickLine={false} axisLine={false} width={44} />
+            <Tooltip isAnimationActive={false} cursor={{ fillOpacity: 0.12 }} content={(props) => <ChartTooltip {...props} title={barTitle} rows={rows} />} />
+            <Bar dataKey="tips" fill={TIP_COLOR} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+          </BarChart>
+        </ResponsiveContainer>
+      </TimeZoomSurface>
     </ChartFrame>
   );
 });
@@ -155,7 +162,9 @@ export function PriorityFees({ snapshot, blocks }: { snapshot: LiveSnapshot | nu
               <Stat label="Share of all fees" size="sm" value={minute ? shareOf(minute.tipsWei, minute.feesWei) : "n/a"} />
             </div>
             <p className="text-xs text-ink-3">Tips paid, millionths of an ETH per {TIP_BAR_S} s</p>
-            <TipChart bars={bars} price={price} />
+            <RangeSelection domain={bars.length > 0 ? BAR_DOMAIN : null} now={tipBarsEnd(blocks)}>
+              <TipChart bars={bars} price={price} />
+            </RangeSelection>
           </Card>
         </div>
       )}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FastFeed, FastFeedHistory, TicketSale } from "@/types";
-import { historyPhrase, mergeSales, pricedSeats, priceMove, roundRows, salePhase } from "./fastFeed";
+import { historyPhrase, mergeSales, pricedSeats, priceMove, roundAxis, roundRows, salePhase } from "./fastFeed";
 import { mockFastFeed, mockFastFeedSeries } from "./mock/activity";
 
 const now = 1_797_534_000;
@@ -25,6 +25,29 @@ describe("historyPhrase", () => {
   it("names the range, or the rounds it had to reach back for", () => {
     expect(historyPhrase("1h", mockFastFeedSeries("1h", now).fastFeed!)).toBe("last 24 rounds");
     expect(historyPhrase("7d", mockFastFeedSeries("7d", now).fastFeed!)).toBe("last 7 days");
+  });
+});
+
+describe("a selection of rounds", () => {
+  const hour = 3600;
+  const start = Math.floor(now / hour) * hour;
+
+  it("covers every round it touches, up to its end, and says which", () => {
+    const { range, fastFeed } = mockFastFeedSeries(`${start - 5 * hour + 60}..${start - 3 * hour}`, now);
+    expect(range).toBe("custom");
+    expect(fastFeed!.points.map((p) => p.t)).toEqual([start - 5 * hour, start - 4 * hour]);
+    expect(fastFeed!.extended).toBe(false);
+    const [first, last] = [fastFeed!.firstRound, fastFeed!.lastRound].map((n) => n.toLocaleString("en-US"));
+    expect(historyPhrase("custom", fastFeed!)).toBe(`rounds ${first} to ${last}`);
+    expect(historyPhrase("custom", { ...fastFeed!, lastRound: fastFeed!.firstRound })).toBe(`round ${first}`);
+  });
+
+  it("is dragged over the bars, which are centred on the start of their round", () => {
+    const rows = roundRows(mockFastFeedSeries(`${start - 3 * hour}..${start}`, now).fastFeed!);
+    const { axis, selects } = roundAxis(rows, hour)!;
+    expect(axis).toEqual([start - 3.5 * hour, start]);
+    expect(selects).toEqual([start - 3 * hour, start + 0.5 * hour]);
+    expect(roundAxis([], hour)).toBeNull();
   });
 });
 

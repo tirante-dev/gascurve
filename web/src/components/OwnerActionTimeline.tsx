@@ -39,10 +39,10 @@ function ArgsView({ action }: { action: OwnerAction }) {
 }
 
 /** Decoded owner actions, newest first. */
-export const OwnerActionTimeline = memo(function OwnerActionTimeline({ actions, explorerUrl, loading, error }: { actions: OwnerAction[] | null; explorerUrl?: string; loading: boolean; error: string | null }) {
+export const OwnerActionTimeline = memo(function OwnerActionTimeline({ actions, explorerUrl, loading, error, selected = false }: { actions: OwnerAction[] | null; explorerUrl?: string; loading: boolean; error: string | null; /** True when the list is what falls inside a span selected on a chart. */ selected?: boolean }) {
   if (error) return <p className="text-sm text-critical">Could not load owner actions: {error}</p>;
   if (!actions) return <p className="text-sm text-ink-2">{loading ? "Loading owner actions." : "No owner actions."}</p>;
-  if (actions.length === 0) return <p className="text-sm text-ink-2">No owner actions decoded for this network yet.</p>;
+  if (actions.length === 0) return <p className="text-sm text-ink-2">{selected ? "No owner actions in the selected time." : "No owner actions decoded for this network yet."}</p>;
   const base = explorerUrl?.replace(/\/+$/, "");
   return (
     <ol className="vw-card divide-y divide-hairline">

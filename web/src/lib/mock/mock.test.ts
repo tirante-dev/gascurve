@@ -746,3 +746,37 @@ describe("MockWebSocket", () => {
     expect(closedEarly.readyState).toBe(3);
   });
 });
+
+describe("a selected time range", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW_MS);
+    resetMockWorlds();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("answers every history endpoint for the window alone, and refuses one that is not a window", async () => {
+    const now = Math.floor(mockNow());
+    for (const [ago, span] of [[1800, 600], [40_000, 7200], [20 * 86_400, 3 * 86_400], [60 * 86_400, 40 * 86_400]]) {
+      const query = { from: now - ago, to: now - ago + span };
+      const series = await mockRequest<Series>("/networks/robinhood/series", query);
+      expect(series.range).toBe("custom");
+      expect(series.points.length).toBeGreaterThan(4);
+      const batches = await mockRequest<BatchSeries>("/networks/robinhood/batches", query);
+      const l1 = await mockRequest<L1Series>("/networks/robinhood/l1", query);
+      const activity = await mockRequest<ActivitySeries>("/networks/robinhood/activity", query);
+      expect([batches.range, l1.range, activity.range]).toEqual(["custom", "custom", "custom"]);
+      const { range, fastFeed } = await mockRequest<FastFeedSeries>("/networks/robinhood/fast-feed", query);
+      expect(range).toBe("custom");
+      expect(fastFeed?.points[0].t).toBeLessThanOrEqual(query.from);
+      expect(fastFeed?.points.at(-1)?.t).toBeLessThan(query.to);
+      expect(fastFeed?.extended).toBe(false);
+      for (const { from, to, points } of [series, batches, l1, { from: activity.start, to: activity.end, points: activity.points }]) {
+        expect(from).toBeLessThanOrEqual(query.from);
+        expect(to).toBeGreaterThanOrEqual(query.to);
+        expect(points.every((p) => p.t >= from - 900 && p.t < to)).toBe(true);
+      }
+    }
+    await expect(mockRequest("/networks/robinhood/series", { from: now, to: now - 5 })).rejects.toThrow("unknown window");
+  });
+});

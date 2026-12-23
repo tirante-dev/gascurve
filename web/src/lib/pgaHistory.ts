@@ -1,5 +1,6 @@
-import type { ActivityRange, ActivitySeries } from "@/types";
+import type { ActivitySeries, NamedRange } from "@/types";
 import { formatPercent, toBigInt, weiToEthNumber, weiToGweiNumber } from "@/utils/format";
+import { windowLabel } from "./timeWindow";
 
 /**
  * One step of the tip charts. Null values are steps whose activity is unknown or that hold no stored
@@ -57,11 +58,17 @@ export function hasTipPrices(rows: readonly TipRow[]): boolean {
   return rows.some((r) => r.p50 !== null || r.p90 !== null);
 }
 
-const RANGE_PHRASES: Record<ActivityRange, string> = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", all: "all indexed history" };
+const RANGE_PHRASES: Record<NamedRange, string> = { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", all: "all indexed history" };
 
 /** A range as a heading says it: "last 7 days", "all indexed history". */
-export function rangePhrase(range: ActivityRange): string {
+export function rangePhrase(range: NamedRange): string {
   return RANGE_PHRASES[range];
+}
+
+/** The span a loaded series covers as a heading says it. A selection is named by the steps that answered
+ * it, which are whole and so can reach a little past what was dragged. */
+export function seriesPhrase(series: Pick<ActivitySeries, "range" | "start" | "end">): string {
+  return series.range === "custom" ? windowLabel({ from: series.start, to: series.end }) : rangePhrase(series.range);
 }
 
 /**
@@ -76,7 +83,7 @@ export function coverageNote(series: ActivitySeries): string | null {
 
 const MINUTE = 60;
 const DAY = 86_400;
-const TICK_STEPS = [15 * MINUTE, 3_600, 3 * 3_600, 6 * 3_600, 12 * 3_600, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY];
+const TICK_STEPS = [MINUTE, 2 * MINUTE, 5 * MINUTE, 15 * MINUTE, 3_600, 3 * 3_600, 6 * 3_600, 12 * 3_600, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY];
 const MAX_TICKS = 6;
 
 /**

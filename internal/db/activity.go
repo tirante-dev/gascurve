@@ -146,6 +146,15 @@ type TicketSpan struct {
 	Last  sql.NullInt64 `db:"last"`
 }
 
+// TicketWindow places a span of time among the rounds sold: the last round with a sale before it, the
+// first and last with one inside it, and the first with one after it.
+type TicketWindow struct {
+	Before sql.NullInt64 `db:"before"`
+	First  sql.NullInt64 `db:"first"`
+	Last   sql.NullInt64 `db:"last"`
+	After  sql.NullInt64 `db:"after"`
+}
+
 // SeatCost is what one ticket in every round of a span cost. Rounds counts those with a sale, the only
 // ones whose price is recorded.
 type SeatCost struct {
@@ -460,15 +469,27 @@ func (p *Postgres) TicketSpan(ctx context.Context, chainID uint64, since time.Ti
 	return *out, nil
 }
 
-// TicketRounds aggregates the sales of each round from `from` on, ascending, leaving out rounds with no
+// TicketWindow finds the rounds sold around and inside [from, to).
+func (p *Postgres) TicketWindow(ctx context.Context, chainID uint64, from, to time.Time) (TicketWindow, error) {
+	out, err := getOne[TicketWindow](ctx, p, `
+		SELECT max(round) FILTER (WHERE ts < $2) AS before, min(round) FILTER (WHERE ts >= $2 AND ts < $3) AS first,
+			max(round) FILTER (WHERE ts >= $2 AND ts < $3) AS last, min(round) FILTER (WHERE ts >= $3) AS after
+		FROM fast_feed_purchases WHERE chain_id = $1`, chainID, from, to)
+	if err != nil || out == nil {
+		return TicketWindow{}, err
+	}
+	return *out, nil
+}
+
+// TicketRounds aggregates the sales of each round in [from, to), ascending, leaving out rounds with no
 // sale. It reads one round further back to know what the first one renewed. An order counts as wanting at
 // most roundMax tickets, since buyers may ask for any number.
-func (p *Postgres) TicketRounds(ctx context.Context, chainID, from, roundMax uint64) ([]TicketRound, error) {
+func (p *Postgres) TicketRounds(ctx context.Context, chainID, from, to, roundMax uint64) ([]TicketRound, error) {
 	return selectAll[TicketRound](ctx, p, `
 		WITH held AS (
 			SELECT round, buyer, sum(tickets) AS tickets, min(ts) AS first_sale, max(price) AS price,
 				sum(price * tickets) AS revenue, sum(least(wanted, greatest(tickets, $3::BIGINT))) AS wanted, bool_and(wanted IS NOT NULL) AS known
-			FROM fast_feed_purchases WHERE chain_id = $1 AND round >= $2::BIGINT - 1
+			FROM fast_feed_purchases WHERE chain_id = $1 AND round >= $2::BIGINT - 1 AND round < $4
 			GROUP BY round, buyer
 		), linked AS (
 			SELECT held.*, lag(round) OVER w AS prev_round, lag(tickets) OVER w AS prev_tickets
@@ -477,28 +498,28 @@ func (p *Postgres) TicketRounds(ctx context.Context, chainID, from, roundMax uin
 		SELECT round, min(first_sale) AS first_sale, max(price) AS price, sum(tickets)::BIGINT AS tickets, count(*) AS buyers,
 			COALESCE(sum(least(tickets, prev_tickets)) FILTER (WHERE prev_round = round - 1), 0)::BIGINT AS renewed,
 			sum(revenue) AS revenue, CASE WHEN bool_and(known) THEN sum(wanted)::BIGINT END AS wanted
-		FROM linked WHERE round >= $2 GROUP BY round ORDER BY round`, chainID, roundArg(from), roundArg(roundMax))
+		FROM linked WHERE round >= $2 GROUP BY round ORDER BY round`, chainID, roundArg(from), roundArg(roundMax), roundArg(to))
 }
 
-// TicketBuyers lists the largest buyers since round from, by tickets.
-func (p *Postgres) TicketBuyers(ctx context.Context, chainID, from uint64, limit int) ([]TicketBuyer, error) {
+// TicketBuyers lists the largest buyers of the rounds in [from, to), by tickets.
+func (p *Postgres) TicketBuyers(ctx context.Context, chainID, from, to uint64, limit int) ([]TicketBuyer, error) {
 	return selectAll[TicketBuyer](ctx, p, `
 		SELECT buyer, sum(tickets)::BIGINT AS tickets, count(DISTINCT round) AS rounds,
 			sum(price * tickets) AS spent, max(round) AS last_round
-		FROM fast_feed_purchases WHERE chain_id = $1 AND round >= $2
-		GROUP BY buyer ORDER BY 2 DESC, 4 DESC, buyer LIMIT $3`, chainID, roundArg(from), limit)
+		FROM fast_feed_purchases WHERE chain_id = $1 AND round >= $2 AND round < $3
+		GROUP BY buyer ORDER BY 2 DESC, 4 DESC, buyer LIMIT $4`, chainID, roundArg(from), roundArg(to), limit)
 }
 
-// TicketBuyerTotals counts the buyers since round from.
-func (p *Postgres) TicketBuyerTotals(ctx context.Context, chainID, from uint64) (TicketBuyerTotals, error) {
+// TicketBuyerTotals counts the buyers of the rounds in [from, to).
+func (p *Postgres) TicketBuyerTotals(ctx context.Context, chainID, from, to uint64) (TicketBuyerTotals, error) {
 	out, err := getOne[TicketBuyerTotals](ctx, p, `
 		SELECT b.buyers, b.new_buyers, k.keys FROM (
 			SELECT count(*) FILTER (WHERE last >= $2) AS buyers, count(*) FILTER (WHERE first >= $2) AS new_buyers
-			FROM (SELECT min(round) AS first, max(round) AS last FROM fast_feed_purchases WHERE chain_id = $1 GROUP BY buyer) seen
+			FROM (SELECT min(round) AS first, max(round) AS last FROM fast_feed_purchases WHERE chain_id = $1 AND round < $3 GROUP BY buyer) seen
 		) b, (
 			SELECT CASE WHEN COALESCE(bool_and(key_hash IS NOT NULL), TRUE) THEN count(DISTINCT key_hash) END AS keys
-			FROM fast_feed_purchases WHERE chain_id = $1 AND round >= $2
-		) k`, chainID, roundArg(from))
+			FROM fast_feed_purchases WHERE chain_id = $1 AND round >= $2 AND round < $3
+		) k`, chainID, roundArg(from), roundArg(to))
 	if err != nil || out == nil {
 		return TicketBuyerTotals{}, err
 	}

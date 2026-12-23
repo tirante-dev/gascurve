@@ -1,6 +1,7 @@
 // Transactions and tips for the mock world, derived from each block's gas so every view of a block agrees.
 
-import type { Activity, ActivityRange, ActivitySeries, ActivityWindow, BlockActivity, BlockPoint, FastFeed, FastFeedSeries, RoundPoint, TicketSale } from "@/types";
+import { isTimeWindow, parseTimeWindow } from "@/lib/timeWindow";
+import type { Activity, ActivityRange, ActivitySeries, ActivityWindow, BlockActivity, BlockPoint, FastFeed, FastFeedSeries, NamedRange, RoundPoint, TicketSale } from "@/types";
 
 const TX_GAS = 45_000;
 const HOUR_S = 3_600;
@@ -103,16 +104,19 @@ const FEED_MAX_POINTS = 720;
 
 /** Ticket rounds over a range, as the api folds them. */
 export function mockFastFeedSeries(range: ActivityRange, now: number): FastFeedSeries {
-  const last = feedRound(now);
-  const wantedRounds = Math.floor(RANGE_STEPS[range][0] / HOUR_S) + 1;
-  const first = last - Math.max(24, wantedRounds) + 1;
+  const current = feedRound(now);
+  const window = parseTimeWindow(range);
+  // A selection is every round it touches; a range reaches back to 24 of them.
+  const last = window === null ? current : Math.min(current, feedRound(window.to - 1));
+  const wantedRounds = window === null ? Math.floor(RANGE_STEPS[range as NamedRange][0] / HOUR_S) + 1 : last - feedRound(window.from) + 1;
+  const first = last - (window === null ? Math.max(24, wantedRounds) : wantedRounds) + 1;
   const fold = Math.floor((last - first) / FEED_MAX_POINTS) + 1;
   const points: RoundPoint[] = [];
   const spent = new Map<string, { tickets: number; spent: bigint }>();
   for (let round = first; round <= last; round += fold) {
     const members = Array.from({ length: Math.min(fold, last - round + 1) }, (_, i) => round + i);
     const prices = members.map((r) => BigInt(feedPrice(feedExcess(r))));
-    const sold = members.map((r) => (r === last ? soldBy(r, now) : feedSold(r)));
+    const sold = members.map((r) => (r === current ? soldBy(r, now) : feedSold(r)));
     members.forEach((r, i) => {
       for (let k = 0; k < sold[i]; k++) {
         const b = spent.get(feedSale(r, k).buyer) ?? { tickets: 0, spent: 0n };
@@ -129,18 +133,18 @@ export function mockFastFeedSeries(range: ActivityRange, now: number): FastFeedS
   const sum = (key: "tickets" | "renewed") => points.reduce((n, p) => n + p[key], 0);
   const rounds = last - first + 1;
   return {
-    range,
+    range: window === null ? (range as NamedRange) : "custom",
     fastFeed: {
-      token: FEED.token, decimals: FEED.decimals, firstRound: first, lastRound: last, roundSeconds: HOUR_S, extended: wantedRounds < 24, points,
+      token: FEED.token, decimals: FEED.decimals, firstRound: first, lastRound: last, roundSeconds: HOUR_S, extended: window === null && wantedRounds < 24, points,
       total: { rounds, tickets: sum("tickets"), renewed: sum("renewed"), revenue: points.reduce((n, p) => n + BigInt(p.revenue), 0n).toString(), buyers: spent.size, newBuyers: 3, wanted: sum("tickets") + 2 * rounds, keys: spent.size + 4 },
       topBuyers: [...spent].map(([address, b]) => ({ address, tickets: b.tickets, rounds, spent: b.spent.toString(), lastRound: last })).sort((a, b) => b.tickets - a.tickets).slice(0, 10),
-      seatCosts: [24, 168, 720].map((n) => ({ seconds: n * HOUR_S, rounds: n, priced: n, cost: Array.from({ length: n }, (_, i) => BigInt(feedPrice(feedExcess(last - 1 - i)))).reduce((a, b) => a + b, 0n).toString() })),
+      seatCosts: [24, 168, 720].map((n) => ({ seconds: n * HOUR_S, rounds: n, priced: n, cost: Array.from({ length: n }, (_, i) => BigInt(feedPrice(feedExcess(current - 1 - i)))).reduce((a, b) => a + b, 0n).toString() })),
       recent: feedSales(now, 20),
     },
   };
 }
 
-const RANGE_STEPS: Record<ActivityRange, [duration: number, step: number, resolution: string]> = {
+const RANGE_STEPS: Record<NamedRange, [duration: number, step: number, resolution: string]> = {
   "1h": [HOUR_S, 60, "1m"],
   "24h": [24 * HOUR_S, 900, "15m"],
   "7d": [7 * 24 * HOUR_S, HOUR_S, "1h"],
@@ -155,17 +159,29 @@ function stepWindow(step: number, roll: number): ActivityWindow {
   return windowOf([block], step / 4);
 }
 
+/** [start, end) of a request, its step and the resolution it is read at. A selection widens to whole steps. */
+function askedSteps(range: ActivityRange, now: number): { start: number; end: number; step: number; resolution: string } {
+  const window = parseTimeWindow(range);
+  if (window === null) {
+    const [duration, step, resolution] = RANGE_STEPS[range as NamedRange];
+    return { start: Math.floor((now - duration) / step) * step, end: now + 1, step, resolution };
+  }
+  const span = window.to - window.from;
+  const [, step, resolution] = RANGE_STEPS[span <= 2 * HOUR_S ? "1h" : span <= 48 * HOUR_S ? "24h" : span <= 14 * 24 * HOUR_S ? "7d" : span <= 60 * 24 * HOUR_S ? "30d" : "90d"];
+  return { start: Math.floor(window.from / step) * step, end: Math.min(now + 1, Math.ceil(window.to / step) * step), step, resolution };
+}
+
 /**
  * The activity history of a range, as the api merges it. The oldest twelfth of the longest ranges is
  * unknown, the way history stored before receipts were aggregated reads until it is backfilled.
  */
 export function mockActivitySeries(range: ActivityRange, now: number, roll: (i: number) => number): ActivitySeries {
-  const [duration, step, resolution] = RANGE_STEPS[range];
-  const start = Math.floor((now - duration) / step) * step;
+  const { start, end, step, resolution } = askedSteps(range, now);
+  const duration = end - start;
   const points: ActivitySeries["points"] = [];
   const unknownBefore = duration >= 30 * 24 * HOUR_S ? start + duration / 12 : start;
   let [blocks, knownBlocks] = [0, 0];
-  for (let t = start; t <= now; t += step) {
+  for (let t = start; t < end; t += step) {
     const n = step * 4;
     blocks += n;
     if (t < unknownBefore) {
@@ -182,7 +198,7 @@ export function mockActivitySeries(range: ActivityRange, now: number, roll: (i: 
     revenue: (BigInt(feed.price) * 3n).toString(), priceMin: feed.price, priceMax: (BigInt(feed.price) + 1_000_000_000_000n).toString(),
   }));
   return {
-    range, resolution, step, start, end: now + 1, points, blocks, knownBlocks,
+    range: isTimeWindow(range) ? "custom" : (range as NamedRange), resolution, step, start, end, points, blocks, knownBlocks,
     total: latest,
     topContracts: latest === null || latest.tipped === 0 ? [] : [
       { address: "0x65050a9b7e5075a2ba5ced7b1b64ee66262c40dc", txs: Math.round(latest.txs * 0.2), tipped: Math.round(latest.tipped * 0.3), gasUsed: 5_000_000, tipsWei: ((BigInt(latest.tipsWei) * 34n) / 100n).toString() },

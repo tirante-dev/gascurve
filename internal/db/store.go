@@ -299,9 +299,12 @@ type Store interface {
 	TicketTimes(ctx context.Context, chainID, from, to uint64) (map[uint64]time.Time, error)
 	RecentTickets(ctx context.Context, chainID uint64, limit int) ([]TicketPurchase, error)
 	TicketSpan(ctx context.Context, chainID uint64, since time.Time) (TicketSpan, error)
-	TicketRounds(ctx context.Context, chainID, from, roundMax uint64) ([]TicketRound, error)
-	TicketBuyers(ctx context.Context, chainID, from uint64, limit int) ([]TicketBuyer, error)
-	TicketBuyerTotals(ctx context.Context, chainID, from uint64) (TicketBuyerTotals, error)
+	// TicketWindow finds the rounds sold around and inside [from, to).
+	TicketWindow(ctx context.Context, chainID uint64, from, to time.Time) (TicketWindow, error)
+	// The round bounds of the four below are half open, [from, to).
+	TicketRounds(ctx context.Context, chainID, from, to, roundMax uint64) ([]TicketRound, error)
+	TicketBuyers(ctx context.Context, chainID, from, to uint64, limit int) ([]TicketBuyer, error)
+	TicketBuyerTotals(ctx context.Context, chainID, from, to uint64) (TicketBuyerTotals, error)
 	SeatCost(ctx context.Context, chainID, from, to uint64) (SeatCost, error)
 
 	// FoldBuckets adds partial buckets into the stored rows.

@@ -36,6 +36,7 @@ export function shortConstraintLabel(c: Pick<ConstraintSetEntry, "target" | "win
 export function seriesResolutionLabel(resolution: SeriesResolution): string {
   const labels: Record<SeriesResolution, string> = {
     block: "one point per block",
+    "1s": "1-second buckets",
     "5s": "5-second buckets",
     "1m": "1-minute buckets",
     "15m": "15-minute buckets",

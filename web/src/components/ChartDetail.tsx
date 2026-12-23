@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { useApi } from "@/hooks/useApi";
 import { useNetworkLive } from "@/hooks/useNetworkLive";
 import { useRefreshOnOwnerAction, useSeries } from "@/hooks/useSeries";
@@ -19,9 +19,10 @@ import {
   resolveConstraint,
 } from "@/lib/chartViews";
 import { emptyRangeNote } from "@/lib/gaps";
-import { heroRange, heroRangeOnServer, heroSpan, subscribeHeroRange, type HeroRange } from "@/lib/hero";
+import { heroClock, heroRange, heroRangeOnServer, heroSpan, heroBaseRange, subscribeHeroRange, type HeroRange } from "@/lib/hero";
 import { historyRange } from "@/lib/pages";
 import { SAWTOOTH_WINDOW_S } from "@/lib/smoothing";
+import { isTimeWindow } from "@/lib/timeWindow";
 import type { ApiState } from "@/hooks/useApi";
 import type { LiveSnapshot, PricerModel, Series, SeriesRange } from "@/types";
 import { seriesCount, seriesResolutionLabel, slotLabel } from "@/utils/chart";
@@ -40,7 +41,7 @@ import { RangeTabs, type RangeOption } from "./RangeTabs";
 import { BacklogChart, bucketRowTitle, buildSeriesModel, ContributionChart } from "./SeriesCharts";
 import { TaylorChart } from "./TaylorChart";
 import { ThemeToggle } from "./ThemeToggle";
-import { TimeZoomControls, TimeZoomProvider, type TimeDomain } from "./TimeZoom";
+import { RangeSelection, TimeZoomControls, TimeZoomProvider, type TimeDomain } from "./TimeZoom";
 
 /** A word inside the chart card: what there is to say when there is no chart to draw. */
 function ChartNote({ children }: { children: ReactNode }) {
@@ -116,6 +117,12 @@ function ThroughputBody({ live, range, series, model }: { live: SmoothedLive; ra
       minWidth={560}
     />
   );
+}
+
+/** The range selection of an enlarged chart. Its own component, so only it follows the frame clock. */
+function LiveClockSelection({ live, ticking, ...selection }: { live: SmoothedLive; ticking: boolean } & Omit<ComponentProps<typeof RangeSelection>, "now">) {
+  const frame = useLiveFrame(live.frame);
+  return <RangeSelection {...selection} now={ticking ? heroClock(frame.blocks, frame.places, frame.nowMs) : undefined} />;
 }
 
 /** One short window's backlog, enlarged, following the frame the way the card does. */
@@ -202,11 +209,10 @@ export function ChartDetail({ network, chart }: { network: string; chart: string
   const zoomDomain = ((): TimeDomain | null => {
     if (viewId === "backlog-sawtooth") return snapshot === null ? null : [-SAWTOOTH_WINDOW_S, 0];
     if ((viewId === "base-fee" || viewId === "gas-per-second") && range === "live") return snapshot === null ? null : [-heroSpan(), 0];
-    if (series.data !== null && series.data.points.length >= 2) return [series.data.from, series.data.to];
+    if (series.data !== null && series.data.points.length > 0) return [series.data.from, series.data.to];
     if (viewId === "l1" && l1.rows.length >= 2) return [l1.gaps.window.from, l1.gaps.window.to];
     return null;
   })();
-  const relativeZoom = viewId === "backlog-sawtooth" || ((viewId === "base-fee" || viewId === "gas-per-second") && range === "live");
 
   /** The URL is the source of truth: a control writes to it and the page follows. The tracker drops the
    * pageview a state parameter rewrite produces, so each switch is recorded as an event carrying both
@@ -217,11 +223,17 @@ export function ChartDetail({ network, chart }: { network: string; chart: string
       const next = new URLSearchParams(searchParams.toString());
       next.set(key, value);
       router.replace(`${pathname}?${next.toString()}`, { scroll: false });
-      if (key === "range") trackEvent("range-change", { chart, range: value, previous });
+      if (key === "range") trackEvent("range-change", { chart, range: isTimeWindow(value) ? "custom" : value, previous: isTimeWindow(previous) ? "custom" : previous });
       else if (key === "constraint") trackEvent("constraint-change", { chart, constraint: value, previous });
     },
     [chart, pathname, router, searchParams],
   );
+
+  // The range a selection was made in here, or the site's own for one that arrived in the address.
+  const [picked, setPicked] = useState<string | null>(null);
+  if (range !== null && !isTimeWindow(range) && range !== picked) setPicked(range);
+  const selectRange = (window: string) => setParam("range", window);
+  const resetRange = () => setParam("range", picked ?? (view === null ? null : resolveChartRange(view, heroBaseRange())) ?? "live");
 
   // The switcher stays to slot numbers: a full constraint label ("C1 · 60
   // Mgas/s · 15 s (set 6)") would run a segmented control off a phone screen.
@@ -304,6 +316,31 @@ export function ChartDetail({ network, chart }: { network: string; chart: string
     }
   })();
 
+  const card = (
+    <div className="vw-card mt-4 p-4">
+      {constraintOptions.length > 1 || body?.legend ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          {constraintOptions.length > 1 ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <RangeTabs options={constraintOptions} value={String(constraint)} onChange={(next) => setParam("constraint", next)} label="Constraint" />
+              {constraintNote ? <span className="num text-xs text-ink-3">{constraintNote}</span> : null}
+            </div>
+          ) : (
+            <span />
+          )}
+          {body?.legend}
+        </div>
+      ) : null}
+      <TimeZoomControls className="mb-3" announce />
+      {seriesRange !== null && series.data !== null && series.data.points.length > 0 ? (
+        <p className="mb-3 text-xs text-ink-3">
+          Resolution: <span className="font-medium text-ink-2">{seriesResolutionLabel(series.data.resolution)}</span> · {formatInteger(series.data.points.length)} points. Hover the chart or use its inspector for exact values.
+        </p>
+      ) : null}
+      {body?.chart}
+    </div>
+  );
+
   return (
     <div className="mx-auto max-w-page px-4 pb-12 sm:px-6">
       <PageHeader name={network} info={info}>
@@ -343,30 +380,15 @@ export function ChartDetail({ network, chart }: { network: string; chart: string
           >
             <p className="mb-4 max-w-[65ch] text-sm text-ink-2">{view.description}</p>
             <ChartTabs network={network} current={view.id} range={rawRange} />
-            <TimeZoomProvider key={`${network}:${view.id}:${range ?? "none"}:${constraint ?? "none"}`} domain={zoomDomain} mode={relativeZoom ? "relative" : "timestamp"}>
-              <div className="vw-card mt-4 p-4">
-                {constraintOptions.length > 1 || body?.legend ? (
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                    {constraintOptions.length > 1 ? (
-                      <div className="flex flex-wrap items-center gap-3">
-                        <RangeTabs options={constraintOptions} value={String(constraint)} onChange={(next) => setParam("constraint", next)} label="Constraint" />
-                        {constraintNote ? <span className="num text-xs text-ink-3">{constraintNote}</span> : null}
-                      </div>
-                    ) : (
-                      <span />
-                    )}
-                    {body?.legend}
-                  </div>
-                ) : null}
-                <TimeZoomControls className="mb-3" />
-                {seriesRange !== null && series.data !== null && series.data.points.length > 0 ? (
-                  <p className="mb-3 text-xs text-ink-3">
-                    Resolution: <span className="font-medium text-ink-2">{seriesResolutionLabel(series.data.resolution)}</span> · {formatInteger(series.data.points.length)} points. Hover the chart or use its inspector for exact values.
-                  </p>
-                ) : null}
-                {body?.chart}
-              </div>
-            </TimeZoomProvider>
+            {view.range === "none" ? (
+              <TimeZoomProvider key={`${network}:${view.id}:${constraint ?? "none"}`} domain={zoomDomain} mode="relative">
+                {card}
+              </TimeZoomProvider>
+            ) : (
+              <LiveClockSelection live={smooth} ticking={range === "live"} domain={zoomDomain} resolution={series.data?.resolution} range={range as HeroRange | null} onSelect={selectRange} onReset={resetRange}>
+                {card}
+              </LiveClockSelection>
+            )}
           </Section>
         )}
       </main>

@@ -2,9 +2,9 @@
 // Only reachable when NEXT_PUBLIC_USE_MOCK_DATA=true (see src/lib/api/core.ts).
 
 import { ApiError, type QueryValue } from "@/lib/api/core";
-import { isActivityRange } from "@/lib/api/activity";
-import { isSeriesRange } from "@/lib/api/series";
-import type { SeriesRange, StatusResponse } from "@/types";
+import { isNamedRange } from "@/lib/api/series";
+import { isTimeWindow } from "@/lib/timeWindow";
+import type { NamedRange, SeriesRange, StatusResponse } from "@/types";
 import { MOCK_NETWORKS } from "./defs";
 import { findMockWorld, mockNow } from "./registry";
 
@@ -15,11 +15,14 @@ export { MOCK_NETWORKS } from "./defs";
 
 export const MOCK_VERSION = "0.0.0-mock";
 
-function rangeFrom(query: Record<string, QueryValue> | undefined): SeriesRange {
-  const raw = query?.range;
-  if (raw === undefined) return "1h";
-  const value = String(raw);
-  if (!isSeriesRange(value)) throw new ApiError(400, "bad_request", `unknown range ${value}`);
+function rangeFrom(query: Record<string, QueryValue> | undefined, fallback: NamedRange, now: number): SeriesRange {
+  if (query?.from !== undefined || query?.to !== undefined) {
+    const window = `${Number(query.from)}..${Math.min(Number(query.to), Math.floor(now) + 1)}`;
+    if (!isTimeWindow(window)) throw new ApiError(400, "bad_request", `unknown window ${window}`);
+    return window;
+  }
+  const value = String(query?.range ?? fallback);
+  if (!isNamedRange(value)) throw new ApiError(400, "bad_request", `unknown range ${value}`);
   return value;
 }
 
@@ -71,25 +74,19 @@ export async function mockRequest<T>(path: string, query?: Record<string, QueryV
       return world.recentBlocks(limit).slice().reverse() as T;
     }
     case "series":
-      return world.series(rangeFrom(query), now) as T;
-    case "activity": {
-      const range = String(query?.range ?? "24h");
-      if (!isActivityRange(range)) throw new ApiError(400, "bad_request", `unknown range ${range}`);
-      return world.activitySeries(range, now) as T;
-    }
-    case "fast-feed": {
-      const range = String(query?.range ?? "24h");
-      if (!isActivityRange(range)) throw new ApiError(400, "bad_request", `unknown range ${range}`);
-      return world.fastFeedSeries(range, now) as T;
-    }
+      return world.series(rangeFrom(query, "1h", now), now) as T;
+    case "activity":
+      return world.activitySeries(rangeFrom(query, "24h", now), now) as T;
+    case "fast-feed":
+      return world.fastFeedSeries(rangeFrom(query, "24h", now), now) as T;
     case "constraints":
       return world.constraintsResponse() as T;
     case "owner-actions":
       return world.ownerActions() as T;
     case "batches":
-      return world.batches(rangeFrom(query), now) as T;
+      return world.batches(rangeFrom(query, "1h", now), now) as T;
     case "l1":
-      return world.l1Series(rangeFrom(query), now) as T;
+      return world.l1Series(rangeFrom(query, "1h", now), now) as T;
     default:
       return notFound(path);
   }

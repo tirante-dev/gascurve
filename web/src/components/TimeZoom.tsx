@@ -1,6 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { heroRange, heroRangeOnServer, resetHeroRange, setHeroRange, subscribeHeroRange, type HeroRange } from "@/lib/hero";
+import { minWindowFor, MIN_WINDOW_S, parseTimeWindow, timeWindow, windowLabel, type WindowBounds } from "@/lib/timeWindow";
+import type { TimeWindow } from "@/types";
 import { formatDateTime, formatDuration } from "@/utils/format";
 
 export type TimeDomain = readonly [number, number];
@@ -30,7 +33,15 @@ type Drag = {
   pointerId: number;
 };
 
+/** The span a drag filtered the page to, and the way back out of it. */
+type RangeFilter = { window: WindowBounds | null; reset: () => void };
+
 const TimeZoomContext = createContext<TimeZoomValue | null>(null);
+
+const RangeFilterContext = createContext<RangeFilter | null>(null);
+
+/** A press that travels no further than this is a click, not a selection. */
+const MIN_DRAG_PX = 4;
 
 function within(domain: TimeDomain, full: TimeDomain): TimeDomain {
   const from = Math.max(full[0], domain[0]);
@@ -93,9 +104,75 @@ function drawSelection(selection: HTMLDivElement | null, drag: Drag | null) {
   selection.style.transform = `translate3d(${drag.plot.left + from * drag.plot.width}px, ${drag.plot.top}px, 0) scale3d(${(to - from) * drag.plot.width}, ${drag.plot.height}, 1)`;
 }
 
+function validDomain(domain: TimeDomain | null): domain is TimeDomain {
+  return domain !== null && Number.isFinite(domain[0]) && Number.isFinite(domain[1]) && domain[1] > domain[0];
+}
+
+/**
+ * Makes every chart inside select the time range the whole site shows: a drag asks the api for that
+ * span, so the totals, tables and lists follow with the axes. `now` makes the domain relative to it, for
+ * a live chart whose axis counts back from the present. A page with a range of its own passes `range`,
+ * `onSelect` and `onReset`; without them the shared range is what moves.
+ */
+export function RangeSelection({
+  domain,
+  now,
+  resolution,
+  range,
+  onSelect = setHeroRange,
+  onReset = resetHeroRange,
+  children,
+}: {
+  domain: TimeDomain | null;
+  now?: number;
+  resolution?: string;
+  range?: HeroRange | null;
+  onSelect?: (window: TimeWindow) => void;
+  onReset?: () => void;
+  children: ReactNode;
+}) {
+  const shared = useSyncExternalStore(subscribeHeroRange, heroRange, heroRangeOnServer);
+  const selected = range === undefined ? shared : range;
+  const window = useMemo(() => (selected === null ? null : parseTimeWindow(selected)), [selected]);
+  const relative = now !== undefined;
+  // Read when a drag ends rather than rendered with: the clock moves every frame.
+  const origin = useRef(0);
+  useEffect(() => {
+    origin.current = now ?? 0;
+  }, [now]);
+  const min = resolution === undefined ? MIN_WINDOW_S : minWindowFor(resolution);
+  const valid = validDomain(domain);
+  const from = valid ? domain[0] : 0;
+  const to = valid ? domain[1] : 0;
+  const reset = useCallback(() => {
+    if (window !== null) onReset();
+  }, [onReset, window]);
+  const select = useCallback(
+    (dragged: TimeDomain) => {
+      const at = origin.current;
+      // An axis can run past now, to the end of a round still selling: nothing there can be asked for.
+      const latest = relative ? to + at : Math.min(to, Math.ceil(Date.now() / 1000));
+      const next = timeWindow([dragged[0] + at, dragged[1] + at], [from + at, latest], Math.max(min, (to - from) / 500));
+      if (next !== null) onSelect(next);
+    },
+    [from, to, min, relative, onSelect],
+  );
+  const chart = useMemo<TimeZoomValue | null>(
+    () => (to > from ? { domain: [from, to], span: to - from, zoomed: false, mode: relative ? "relative" : "timestamp", select, reset } : null),
+    [from, to, relative, select, reset],
+  );
+  const filter = useMemo(() => ({ window, reset }), [window, reset]);
+  return (
+    <RangeFilterContext value={filter}>
+      <TimeZoomContext value={chart}>{children}</TimeZoomContext>
+    </RangeFilterContext>
+  );
+}
+
+/** Zooms the axes inside it and nothing else, for a chart whose data has no history to filter. */
 export function TimeZoomProvider({ domain, mode = "timestamp", children }: { domain: TimeDomain | null; mode?: "timestamp" | "relative"; children: ReactNode }) {
   const [selected, setSelected] = useState<TimeDomain | null>(null);
-  const valid = domain !== null && Number.isFinite(domain[0]) && Number.isFinite(domain[1]) && domain[1] > domain[0];
+  const valid = validDomain(domain);
   const fullFrom = valid ? domain[0] : 0;
   const fullTo = valid ? domain[1] : 1;
   const full = useMemo<TimeDomain>(() => [fullFrom, fullTo], [fullFrom, fullTo]);
@@ -119,8 +196,7 @@ export function TimeZoomProvider({ domain, mode = "timestamp", children }: { dom
     [full, mode, reset, select, visible],
   );
 
-  if (!valid) return children;
-  return <TimeZoomContext value={value}>{children}</TimeZoomContext>;
+  return <TimeZoomContext value={valid ? value : null}>{children}</TimeZoomContext>;
 }
 
 export function useTimeZoomChart(): TimeZoomValue | null {
@@ -164,6 +240,7 @@ export function TimeZoomSurface({ zoom, children }: { zoom: TimeZoomValue | null
       event.currentTarget.releasePointerCapture?.(event.pointerId);
       const from = Math.min(current.start, current.end);
       const to = Math.max(current.start, current.end);
+      if ((to - from) * current.plot.width < MIN_DRAG_PX) return;
       zoom.select([zoom.domain[0] + from * zoom.span, zoom.domain[0] + to * zoom.span]);
     },
     [zoom],
@@ -195,7 +272,7 @@ export function TimeZoomSurface({ zoom, children }: { zoom: TimeZoomValue | null
 
   return (
     <div
-      className={`relative h-full w-full ${zoom ? "cursor-crosshair select-none" : ""}`}
+      className={`relative h-full w-full ${zoom ? "cursor-crosshair touch-pan-y select-none" : ""}`}
       onPointerDownCapture={begin}
       onPointerMoveCapture={move}
       onPointerUpCapture={finish}
@@ -220,8 +297,34 @@ function relativeTime(value: number): string {
   return value >= 0 ? "now" : `${formatDuration(Math.abs(value))} ago`;
 }
 
-export function TimeZoomControls({ className = "" }: { className?: string }) {
+const RESET_CLASS = "vw-control flex-none px-2.5 py-1 text-xs text-ink-2 hover:text-ink";
+
+/** The span the page is filtered to and the way back, or nothing when it shows a whole range. `announce` is
+ * for one copy per page: several would each read the same change out. */
+export function SelectedWindow({ window, onReset, announce = false }: { window: WindowBounds | null; onReset: () => void; announce?: boolean }) {
+  if (window === null) return null;
+  return (
+    <>
+      <span role={announce ? "status" : undefined} className="text-xs text-ink-3">
+        Showing <span className="num text-ink-2">{windowLabel(window)}</span> ({formatDuration(window.to - window.from)})
+      </span>
+      <button type="button" className={RESET_CLASS} onClick={onReset}>
+        Reset selection
+      </button>
+    </>
+  );
+}
+
+export function TimeZoomControls({ className = "", announce = false }: { className?: string; announce?: boolean }) {
   const zoom = useContext(TimeZoomContext);
+  const filter = useContext(RangeFilterContext);
+  if (filter !== null) {
+    return (
+      <div className={`flex flex-wrap items-center justify-between gap-2 text-xs text-ink-3 ${className}`}>
+        {filter.window === null ? <span>Drag across a time chart to filter every chart and figure to that time.</span> : <SelectedWindow window={filter.window} onReset={filter.reset} announce={announce} />}
+      </div>
+    );
+  }
   if (zoom === null) return null;
   const from = zoom.mode === "relative" ? relativeTime(zoom.domain[0]) : formatDateTime(zoom.domain[0]);
   const to = zoom.mode === "relative" ? relativeTime(zoom.domain[1]) : formatDateTime(zoom.domain[1]);
@@ -235,7 +338,7 @@ export function TimeZoomControls({ className = "" }: { className?: string }) {
         <span>Drag across a time chart to zoom into a timeframe.</span>
       )}
       {zoom.zoomed ? (
-        <button type="button" className="vw-control px-2.5 py-1 text-ink-2 hover:text-ink" onClick={zoom.reset}>
+        <button type="button" className={RESET_CLASS} onClick={zoom.reset}>
           Reset zoom
         </button>
       ) : null}

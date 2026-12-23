@@ -25,6 +25,7 @@ const stepDownWidth = 5 * time.Second
 const (
 	resolutionBlock   = "block"
 	resolutionStepped = "5s"
+	resolutionSecond  = "1s"
 )
 
 // seriesRange describes one supported range and its resolutions.
@@ -40,6 +41,8 @@ type seriesRange struct {
 	// the block rows, or the width of the stored resolution one step finer. Zero where the points are
 	// already that fine, which is the per-block resolution: a point with no interior has no spread.
 	spreadUnit time.Duration
+	// fixed is a selected window, which a range ending now does not have.
+	fixed *timeWindow
 }
 
 // Range names.
@@ -72,8 +75,11 @@ func parseRange(raw string) (seriesRange, bool) {
 	return r, ok
 }
 
-// window returns [from, to) for the range ending now.
+// window returns [from, to): the selected window, or the range ending now.
 func (r seriesRange) window(now time.Time) (from, to time.Time) {
+	if r.fixed != nil {
+		return r.fixed.from, r.fixed.to
+	}
 	to = now.Add(time.Second)
 	if r.duration == 0 {
 		return time.Unix(0, 0).UTC(), to
@@ -84,7 +90,7 @@ func (r seriesRange) window(now time.Time) (from, to time.Time) {
 // bounds is the window as the response reports it, in unix seconds. The all range has no start of
 // its own, so it reports the first indexed point instead, and a chart never draws an axis from 1970.
 func (r seriesRange) bounds(from, to time.Time, first int64, indexed bool) (start, end int64) {
-	if r.duration == 0 {
+	if r.duration == 0 && r.fixed == nil {
 		if !indexed {
 			return to.Unix(), to.Unix()
 		}
@@ -128,7 +134,7 @@ func buildSeriesIn(ctx context.Context, store db.Store, chainID uint64, rng seri
 	for _, a := range actions {
 		out.OwnerActions = append(out.OwnerActions, ownerActionModel(a))
 	}
-	inForce := setsInForce(sets, from)
+	inForce := setsInForce(sets, from, to)
 	for _, cs := range inForce {
 		m, err := constraintSetModel(cs)
 		if err != nil {
@@ -141,14 +147,17 @@ func buildSeriesIn(ctx context.Context, store db.Store, chainID uint64, rng seri
 		if err != nil {
 			return nil, err
 		}
-		if len(blocks) > maxBlockPoints {
+		if step := rng.blockStep(blocks); step > 0 {
 			var numbers []uint64
 			out.Resolution = resolutionStepped
+			if step == time.Second {
+				out.Resolution = resolutionSecond
+			}
 			// The steps are folded from the rows in hand, so their spread is folded with them rather
 			// than asked of the store a second time.
 			var seconds []int64
-			out.Points, numbers, seconds = stepDown(blocks, sets, now)
-			timeline.apply(out.Points, numbers, stepDownWidth)
+			out.Points, numbers, seconds = stepDown(blocks, sets, now, step)
+			timeline.apply(out.Points, numbers, step)
 			floor, err := blockRowFloor(ctx, store, chainID, rng.spreadUnit)
 			if err != nil {
 				return nil, err
@@ -159,7 +168,12 @@ func buildSeriesIn(ctx context.Context, store db.Store, chainID uint64, rng seri
 			floor = max(floor, from.Add(time.Second-time.Nanosecond).Truncate(time.Second).Unix())
 			// After the timeline, which is what settles how much of a step the collector has.
 			for i := range out.Points {
-				settleBand(&out.Points[i], seconds[i], int64(stepDownWidth/rng.spreadUnit), floor)
+				if step <= rng.spreadUnit {
+					// A step one unit wide has no interior, so nothing to band.
+					out.Points[i].ComputeGasPerSecondMin, out.Points[i].ComputeGasPerSecondMax = nil, nil
+					continue
+				}
+				settleBand(&out.Points[i], seconds[i], int64(step/rng.spreadUnit), floor)
 			}
 			out.SpreadSeconds = spreadSeconds(rng.spreadUnit, out.Points)
 		} else {
@@ -516,13 +530,16 @@ func firstPoint(points []model.SeriesPoint) int64 {
 	return points[0].T
 }
 
-// setsInForce returns the sets active during a window starting at from:
-// the latest set effective before from plus every later one.
-func setsInForce(sets []db.ConstraintSet, from time.Time) []db.ConstraintSet {
+// setsInForce returns the sets active during [from, to): the latest set
+// effective before from plus every later one that took effect before to.
+func setsInForce(sets []db.ConstraintSet, from, to time.Time) []db.ConstraintSet {
 	var out []db.ConstraintSet
 	var before *db.ConstraintSet
 	for i := range sets {
 		cs := &sets[i]
+		if !cs.EffectiveAt.Before(to) {
+			continue
+		}
 		if cs.EffectiveAt.Before(from) {
 			before = cs
 			continue
@@ -734,11 +751,32 @@ func computeRate(gas uint64, poster sql.NullInt64, secs uint64) *uint64 {
 
 func uint64ValuePtr(v uint64) *uint64 { return &v }
 
-// stepDown folds blocks into stepDownWidth buckets, taking each step's rate over the span it covers
+// blockStep is the width block rows are folded into, 0 to serve them one by one. A selected window is
+// read closely enough that several blocks stamped with one second would stack on a single instant, so
+// it takes whole seconds instead for as long as those stay under maxBlockPoints.
+func (r seriesRange) blockStep(blocks []db.Block) time.Duration {
+	if r.fixed != nil && sharedSeconds(blocks) && r.fixed.to.Sub(r.fixed.from) <= maxBlockPoints*time.Second {
+		return time.Second
+	}
+	if len(blocks) > maxBlockPoints {
+		return stepDownWidth
+	}
+	return 0
+}
+
+func sharedSeconds(blocks []db.Block) bool {
+	for i := 1; i < len(blocks); i++ {
+		if blocks[i].TS.Unix() == blocks[i-1].TS.Unix() {
+			return true
+		}
+	}
+	return false
+}
+
+// stepDown folds blocks into width buckets, taking each step's rate over the span it covers
 // exactly as a stored bucket does. numbers is the highest block of each step, so a missing range the
 // collector could not put a time on can still be placed among the steps.
-func stepDown(blocks []db.Block, sets []db.ConstraintSet, now time.Time) (points []model.SeriesPoint, numbers []uint64, seconds []int64) {
-	const width = stepDownWidth
+func stepDown(blocks []db.Block, sets []db.ConstraintSet, now time.Time, width time.Duration) (points []model.SeriesPoint, numbers []uint64, seconds []int64) {
 	secs := int64(width / time.Second)
 	var cur *acc
 	closeStep := func() {
