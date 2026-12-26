@@ -23,7 +23,7 @@ jobs:
   # required check, so failing closed here would pass the whole gate unrun.
   changes:
     name: Changed Paths
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 15
     outputs:
       go: ${{ steps.paths.outputs.go }}
@@ -62,7 +62,7 @@ jobs:
     name: Go Format
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 15
     steps:
       - name: Install make
@@ -87,7 +87,7 @@ jobs:
 
   comments:
     name: Comment Budget
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 15
     steps:
       - name: Install make
@@ -99,7 +99,7 @@ jobs:
     name: Go Lint
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 15
     steps:
       - name: Install make
@@ -124,7 +124,7 @@ jobs:
     name: Go Vet
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,7 +137,7 @@ jobs:
     name: Staticcheck
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 15
     steps:
       - name: Install make
@@ -161,7 +161,7 @@ jobs:
     name: Go Test
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
-    runs-on: homelab-8cpu-16ram
+    runs-on: homelab-public-8cpu-16ram
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -191,7 +191,7 @@ jobs:
     name: Race Detection
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
-    runs-on: homelab-8cpu-16ram
+    runs-on: homelab-public-8cpu-16ram
     timeout-minutes: 15
     steps:
       - name: Install make and gcc
@@ -206,11 +206,11 @@ jobs:
     name: Integration (Postgres)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
-    runs-on: homelab-8cpu-16ram-dind
+    runs-on: homelab-public-8cpu-16ram-dind
     timeout-minutes: 15
     services:
       postgres:
-        image: registry.ahkc.win/docker.io/library/postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -236,7 +236,7 @@ jobs:
   # Trivy scan in Docker Build.
   go-security:
     name: Security Scan
-    runs-on: homelab-2cpu-8ram
+    runs-on: homelab-public-8cpu-16ram
     timeout-minutes: 15
     steps:
       - name: Install make
@@ -260,7 +260,7 @@ jobs:
     name: Module Verify and Tidy
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -286,7 +286,7 @@ jobs:
     name: Go Build (linux, amd64)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
-    runs-on: homelab-8cpu-16ram
+    runs-on: homelab-public-8cpu-16ram
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -306,7 +306,7 @@ jobs:
   go-build-cross:
     name: Go Build
     if: github.event_name != 'pull_request'
-    runs-on: homelab-8cpu-16ram
+    runs-on: homelab-public-8cpu-16ram
     timeout-minutes: 15
     strategy:
       matrix:
@@ -334,7 +334,7 @@ jobs:
     name: Web Lint
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 15
     defaults:
       run:
@@ -355,7 +355,7 @@ jobs:
     name: Web Typecheck
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 15
     defaults:
       run:
@@ -376,7 +376,7 @@ jobs:
     name: Web Test
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 15
     defaults:
       run:
@@ -412,7 +412,7 @@ jobs:
     name: Web Build
     needs: [web-lint, web-typecheck, web-test]
     if: ${{ !cancelled() && needs.web-lint.result == 'success' && needs.web-typecheck.result == 'success' && needs.web-test.result == 'success' }}
-    runs-on: homelab-8cpu-16ram
+    runs-on: homelab-public-8cpu-16ram
     timeout-minutes: 15
     defaults:
       run:
@@ -454,26 +454,24 @@ jobs:
         include:
           - image: gascurve-collector
             dockerfile: Dockerfile.collector
-            runner: homelab-2cpu-3ram-dind
+            runner: homelab-public-2cpu-3ram-dind
           - image: gascurve-api
             dockerfile: Dockerfile.api
-            runner: homelab-2cpu-3ram-dind
-          # Every homelab node reset with job data followed this build starting
-          # on that node (tirante-dev/homelab HL-111); keep it off homelab runners.
+            runner: homelab-public-2cpu-3ram-dind
           - image: gascurve-web
             dockerfile: Dockerfile.web
-            runner: ubuntu-24.04
+            runner: homelab-public-8cpu-16ram-dind
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Docker Hub's anonymous pull limit is shared by every runner behind the
-      # homelab's one public IP, so Hub pulls go through the Harbor cache. Only
-      # BuildKit takes a mirror with a path; dockerd's registry-mirrors cannot.
+      # homelab's one public IP, so Hub pulls go through Google's mirror. The
+      # Harbor cache is not reachable from the public runner sets.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: image=registry.ahkc.win/docker.io/moby/buildkit:buildx-stable-1
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
           buildkitd-config-inline: |
             [registry."docker.io"]
-              mirrors = ["registry.ahkc.win/docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Build image
         run: docker buildx build --load -f ${{ matrix.dockerfile }} -t ${{ matrix.image }}:test .
       - name: Trivy vulnerability scan
