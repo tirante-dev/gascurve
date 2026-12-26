@@ -210,7 +210,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: registry.ahkc.win/docker.io/library/postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -464,14 +464,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Docker Hub's anonymous pull limit is shared by every runner behind the
-      # homelab's one public IP, so Hub pulls go through the Harbor cache. Only
-      # BuildKit takes a mirror with a path; dockerd's registry-mirrors cannot.
+      # homelab's one public IP, so Hub pulls go through Google's mirror. The
+      # Harbor cache is not reachable from the public runner sets.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: image=registry.ahkc.win/docker.io/moby/buildkit:buildx-stable-1
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
           buildkitd-config-inline: |
             [registry."docker.io"]
-              mirrors = ["registry.ahkc.win/docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Build image
         run: docker buildx build --load -f ${{ matrix.dockerfile }} -t ${{ matrix.image }}:test .
       - name: Trivy vulnerability scan
