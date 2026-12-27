@@ -4,7 +4,13 @@ import { memo } from "react";
 import { parseConstraintArg, rawConstraintArg } from "@/lib/ownerActions";
 import type { OwnerAction } from "@/types";
 import { shortConstraintLabel } from "@/utils/chart";
-import { formatDateTime, formatGas, formatGwei, formatInteger, formatUtc, shortHash } from "@/utils/format";
+import { formatDateTime, formatGas, formatGwei, formatInteger, formatUtc, shortenHex, shortHash } from "@/utils/format";
+
+function argText(value: unknown): string {
+  if (typeof value !== "string") return shortenHex(JSON.stringify(value));
+  const text = shortenHex(value);
+  return text.length > 24 ? shortHash(text) : text;
+}
 
 function ArgsView({ action }: { action: OwnerAction }) {
   if (action.method === "setGasPricingConstraints" && Array.isArray(action.args.constraints)) {
@@ -12,7 +18,7 @@ function ArgsView({ action }: { action: OwnerAction }) {
       <ul className="flex flex-wrap gap-1.5">
         {action.args.constraints.map((c, i) => {
           const parsed = parseConstraintArg(c);
-          if (!parsed) return <li key={i} className="num rounded bg-surface-2 px-2 py-0.5 text-xs text-ink">{rawConstraintArg(c)}</li>;
+          if (!parsed) return <li key={i} className="num rounded bg-surface-2 px-2 py-0.5 text-xs wrap-anywhere text-ink">{shortenHex(rawConstraintArg(c))}</li>;
           return (
             <li key={i} className="num rounded bg-surface-2 px-2 py-0.5 text-xs text-ink">
               {shortConstraintLabel({ target: parsed.target, window: parsed.window })} · start {formatGas(parsed.backlog)}
@@ -30,8 +36,8 @@ function ArgsView({ action }: { action: OwnerAction }) {
   return (
     <ul className="flex flex-wrap gap-1.5">
       {entries.map(([k, v]) => (
-        <li key={k} className="num rounded bg-surface-2 px-2 py-0.5 text-xs text-ink">
-          {k}: {typeof v === "string" ? (v.length > 24 ? shortHash(v) : v) : JSON.stringify(v)}
+        <li key={k} className="num rounded bg-surface-2 px-2 py-0.5 text-xs wrap-anywhere text-ink">
+          {k}: {argText(v)}
         </li>
       ))}
     </ul>
@@ -47,7 +53,7 @@ export const OwnerActionTimeline = memo(function OwnerActionTimeline({ actions, 
   return (
     <ol className="vw-card divide-y divide-hairline">
       {actions.map((a) => (
-        <li key={`${a.txHash}-${a.block}`} className="grid gap-2 px-4 py-3 sm:grid-cols-[180px_minmax(0,1fr)]">
+        <li key={`${a.txHash}-${a.block}`} className="grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-[180px_minmax(0,1fr)]">
           <div className="num text-xs text-ink-3">
             <div className="text-ink" title={formatUtc(a.at)}>
               {formatDateTime(a.at)}

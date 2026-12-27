@@ -38,6 +38,7 @@ import {
   secondsOfTarget,
   shortAddress,
   shortHash,
+  shortenHex,
   toBigInt,
   usdMath,
   isEthPriced,
@@ -226,6 +227,9 @@ describe("addresses and hashes", () => {
   it("shortens", () => {
     expect(shortAddress("0x5a2B80a9aBcDeF0123456789abcdef0123459BE7")).toBe("0x5a2B…9BE7");
     expect(shortAddress("0xabc")).toBe("0xabc");
+    expect(shortAddress("0x1234567890")).toBe("0x1234567890");
+    expect(shortAddress("0x12345678901")).toBe("0x1234…8901");
+    expect(shortenHex(`["0x${"a".repeat(40)}","0x${"b".repeat(64)}",12]`)).toBe('["0xaaaa…aaaa","0xbbbbbbbb…bbbb",12]');
     expect(shortHash("0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef")).toBe(
       "0x12345678…cdef",
     );

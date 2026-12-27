@@ -49,12 +49,17 @@ describe("PriorityFees", () => {
     expect(screen.getByText(/Nobody tipped/)).toBeTruthy();
   });
 
-  it("keeps the contracts table inside a phone: short addresses, the wide figures from sm up", () => {
-    const { container } = render(<TopContracts contracts={activity.topContracts} total={activity.hour!} price={2000} />);
+  it("keeps the contracts table inside a phone and every figure on it: dollars move under the ETH below sm", () => {
+    const { container } = render(<TopContracts contracts={activity.topContracts} total={activity.hour!} explorerUrl="https://x" price={2000} />);
     expect(container.firstElementChild).toHaveClass("overflow-x-auto");
-    const first = activity.topContracts[0];
-    expect(screen.getByText(`${first.address!.slice(0, 6)}…${first.address!.slice(-4)}`)).toBeTruthy();
+    const { address, txs } = activity.topContracts[0];
+    const link = screen.getByRole("link", { name: `${address!.slice(0, 6)}…${address!.slice(-4)}` });
+    expect(link).toHaveAttribute("title", address);
     expect(screen.getByText("Tips, USD")).toHaveClass("hidden", "sm:table-cell");
-    for (const of of screen.getAllByText(/^of [\d,]+$/)) expect(of).toHaveClass("hidden", "sm:inline");
+    const cells = container.querySelectorAll("tbody tr")[0].children;
+    expect(cells[1]).toHaveTextContent(`of ${txs.toLocaleString("en-US")}`);
+    expect(cells[2].querySelector("span")).toHaveClass("block", "sm:hidden");
+    expect(cells[3]).toHaveClass("hidden", "sm:table-cell");
+    expect(cells[2].querySelector("span")!.textContent).toBe(cells[3].textContent);
   });
 });

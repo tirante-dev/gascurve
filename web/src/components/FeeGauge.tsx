@@ -182,7 +182,7 @@ export function FeeGauge({ baseFeeGwei, floorGwei, multiplier, exponent, tip }: 
   const headline = dial === null ? baseFeeGwei : dial.totalGwei;
   const { lines, description } = readingText(reading, floorGwei, headline, dial === null ? multiplier : dial.totalMultiple);
   return (
-    <div className="vw-gauge mx-auto w-full max-w-[400px] rounded-md lg:max-w-none" data-testid="fee-gauge">
+    <div className="vw-gauge mx-auto w-full max-w-[360px] rounded-md sm:max-w-[320px] lg:max-w-none" data-testid="fee-gauge">
       <svg viewBox={`0 0 ${DIAL_VIEW_W} ${DIAL_VIEW_H}`} className="block h-auto w-full" aria-hidden="true" focusable="false">
         <defs>
           <filter id={`${uid}-neon`} x="-60%" y="-60%" width="220%" height="220%">

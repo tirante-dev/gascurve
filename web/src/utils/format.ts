@@ -482,6 +482,11 @@ export function shortHash(hash: string): string {
   return `${hash.slice(0, 10)}…${hash.slice(-4)}`;
 }
 
+/** Shortens every address and hash inside a longer text, such as a serialized argument. */
+export function shortenHex(text: string): string {
+  return text.replace(/0x[0-9a-fA-F]{16,}/g, (hex) => (hex.length === 42 ? shortAddress(hex) : shortHash(hex)));
+}
+
 function pad(n: number): string {
   return n.toString().padStart(2, "0");
 }
