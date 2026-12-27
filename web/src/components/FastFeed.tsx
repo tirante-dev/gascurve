@@ -27,9 +27,9 @@ function TokenUsd({ raw, token, decimals, quote, align = "start", alignSm = "sta
 }
 
 function AddressLink({ address, explorerUrl }: { address: string; explorerUrl?: string }) {
-  if (!explorerUrl) return <>{shortAddress(address)}</>;
+  if (!explorerUrl) return <span title={address}>{shortAddress(address)}</span>;
   return (
-    <a className="text-accent underline-offset-2 hover:underline" href={`${explorerUrl}/address/${address}`} target="_blank" rel="noreferrer">
+    <a className="text-accent underline-offset-2 hover:underline" href={`${explorerUrl}/address/${address}`} title={address} target="_blank" rel="noreferrer">
       {shortAddress(address)}
     </a>
   );

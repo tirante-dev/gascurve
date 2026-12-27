@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { MOCK_NETWORKS } from "@/lib/mock/defs";
 import { MockWorld } from "@/lib/mock/world";
 import type { LiveSnapshot } from "@/types";
-import { PriorityFees } from "./PriorityFees";
+import { PriorityFees, TopContracts } from "./PriorityFees";
 
 const now = 1_797_534_000;
 const live = new MockWorld(MOCK_NETWORKS[0], now).snapshot(now);
@@ -47,5 +47,19 @@ describe("PriorityFees", () => {
     expect(screen.getByText("Collecting the first minute.")).toBeTruthy();
     rerender(<PriorityFees snapshot={{ ...live, activity: { ...activity, minute: { ...activity.minute!, tipPrice: null } } }} blocks={[]} />);
     expect(screen.getByText(/Nobody tipped/)).toBeTruthy();
+  });
+
+  it("keeps the contracts table inside a phone and every figure on it: dollars move under the ETH below sm", () => {
+    const { container } = render(<TopContracts contracts={activity.topContracts} total={activity.hour!} explorerUrl="https://x" price={2000} />);
+    expect(container.firstElementChild).toHaveClass("overflow-x-auto");
+    const { address, txs } = activity.topContracts[0];
+    const link = screen.getByRole("link", { name: `${address!.slice(0, 6)}…${address!.slice(-4)}` });
+    expect(link).toHaveAttribute("title", address);
+    expect(screen.getByText("Tips, USD")).toHaveClass("hidden", "sm:table-cell");
+    const cells = container.querySelectorAll("tbody tr")[0].children;
+    expect(cells[1]).toHaveTextContent(`of ${txs.toLocaleString("en-US")}`);
+    expect(cells[2].querySelector("span")).toHaveClass("block", "sm:hidden");
+    expect(cells[3]).toHaveClass("hidden", "sm:table-cell");
+    expect(cells[2].querySelector("span")!.textContent).toBe(cells[3].textContent);
   });
 });

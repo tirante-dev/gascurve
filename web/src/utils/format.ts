@@ -471,15 +471,20 @@ export function formatEth(wei: string | bigint, options: { unit?: boolean } = {}
   return sign + out + (options.unit === false ? "" : " ETH");
 }
 
-/** 0x5a2B80a9...9BE7 */
+/** 0x5a2B…9BE7 */
 export function shortAddress(address: string): string {
-  if (address.length <= 14) return address;
-  return `${address.slice(0, 8)}…${address.slice(-4)}`;
+  if (address.length <= 12) return address;
+  return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 
 export function shortHash(hash: string): string {
   if (hash.length <= 16) return hash;
   return `${hash.slice(0, 10)}…${hash.slice(-4)}`;
+}
+
+/** Shortens every address and hash inside a longer text, such as a serialized argument. */
+export function shortenHex(text: string): string {
+  return text.replace(/0x[0-9a-fA-F]{16,}/g, (hex) => (hex.length === 42 ? shortAddress(hex) : shortHash(hex)));
 }
 
 function pad(n: number): string {

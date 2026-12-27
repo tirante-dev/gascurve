@@ -112,7 +112,7 @@ describe("LiveHero", () => {
   it("shows the fee, multiplier, floor, stats and costs at fixed widths", () => {
     render(<LiveHeroView network="robinhood" snapshot={snapshot} values={null} blocks={[]} nowMs={Date.parse(snapshot.sampledAt)} status="open" />);
     const hero = screen.getByText("0.3997");
-    expect(screen.getByTestId("fee-gauge")).toHaveClass("max-w-[220px]", "sm:max-w-[280px]", "lg:max-w-none");
+    expect(screen.getByTestId("fee-gauge")).toHaveClass("w-full", "max-w-[360px]", "sm:max-w-[320px]", "lg:max-w-none");
     expect(hero).toHaveClass("tabular-nums");
     expect(reservedWidth(hero)).toBe("6ch");
     expect(hero.nextSibling).toHaveTextContent("gwei");
@@ -943,7 +943,7 @@ describe("OwnerActionTimeline", () => {
   const actions: OwnerAction[] = [
     { block: 53_578_754, at: "2026-09-03T17:08:00Z", txHash: "0x" + "ab".repeat(32), method: "setGasPricingConstraints", selector: "0xcc0d556a", args: { constraints: [{ gasTargetPerSecond: 60_000_000, adjustmentWindowSeconds: 15, startingBacklog: 0 }, [40_000_000, 86_400, 9_989_000_000_000]] } },
     { block: 174_150, at: "2026-06-24T20:28:00Z", txHash: "0x" + "cd".repeat(32), method: "setMinimumL2BaseFee", selector: "0xa0188cdb", args: { priceInWei: "20000000" } },
-    { block: 1, at: "2026-06-01T00:00:00Z", txHash: "0x" + "ef".repeat(32), method: "unknown", selector: "0x00000000", args: { raw: "0x" + "12".repeat(40), n: 3 } },
+    { block: 1, at: "2026-06-01T00:00:00Z", txHash: "0x" + "ef".repeat(32), method: "unknown", selector: "0x00000000", args: { raw: "0x" + "12".repeat(40), n: 3, owners: ["0x" + "a1".repeat(20)] } },
     { block: 2, at: "2026-06-02T00:00:00Z", txHash: "0x" + "01".repeat(32), method: "setGasPricingConstraints", selector: "0xcc0d556a", args: { constraints: ["oops"] } },
   ];
   it("decodes known methods and links to the explorer", () => {
@@ -952,6 +952,7 @@ describe("OwnerActionTimeline", () => {
     expect(screen.getByText("floor 0.02 gwei")).toBeInTheDocument();
     expect(screen.getByText(/raw: 0x12121212/)).toBeInTheDocument();
     expect(screen.getByText("n: 3")).toBeInTheDocument();
+    expect(screen.getByText('owners: ["0xa1a1…a1a1"]')).toHaveClass("wrap-anywhere");
     expect(screen.getByText("oops")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "53,578,754" })).toHaveAttribute("href", "https://explorer.example/block/53578754");
     // Local like every other time on the site, with UTC a hover away.

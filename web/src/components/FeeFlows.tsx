@@ -50,11 +50,11 @@ function AccountRow({ name, role, address, balance, explorerUrl, ethUsd, nowMs }
         <div className="text-sm text-ink">{name}</div>
         <div className="text-xs text-ink-3">{role}</div>
         {href ? (
-          <a className="num text-xs text-accent underline-offset-2 hover:underline" href={href} target="_blank" rel="noreferrer">
+          <a className="num text-xs text-accent underline-offset-2 hover:underline" href={href} title={address} target="_blank" rel="noreferrer">
             {shortAddress(address)}
           </a>
         ) : (
-          <span className="num text-xs text-ink-3">{shortAddress(address)}</span>
+          <span className="num text-xs text-ink-3" title={address}>{shortAddress(address)}</span>
         )}
       </div>
       <div className="text-right">
