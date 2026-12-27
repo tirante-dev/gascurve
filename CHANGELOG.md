@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.1](https://github.com/tirante-dev/gascurve/compare/v1.11.0...v1.11.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **web:** stop sideways scroll and widen the gauge on phones ([#248](https://github.com/tirante-dev/gascurve/issues/248)) ([cd1d341](https://github.com/tirante-dev/gascurve/commit/cd1d341e40d2056d6e6d329805f80e98b5188150))
+
 ## [1.11.0](https://github.com/tirante-dev/gascurve/compare/v1.10.0...v1.11.0) (2026-12-23)
 
 
