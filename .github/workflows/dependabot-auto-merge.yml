@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   auto-merge:
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 5
     if: github.actor == 'dependabot[bot]'
     env:

@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   cancel:
-    runs-on: homelab-2cpu-3ram
+    runs-on: homelab-public-2cpu-3ram
     timeout-minutes: 5
     steps:
       - name: Install gh
