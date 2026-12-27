@@ -97,41 +97,44 @@ const TipChart = memo(function TipChart({ bars, price }: { bars: TipBar[]; price
 export function TopContracts({ contracts, total, explorerUrl, price = null }: { contracts: ContractActivity[]; total: ActivityWindow; explorerUrl?: string; price?: number | null }) {
   if (contracts.length === 0) return null;
   return (
-    <table className="mt-4 w-full text-xs sm:text-sm">
-      <caption className="pb-1 text-left text-xs text-ink-3">Where the tips went</caption>
-      <thead className="text-left text-xs text-ink-3">
-        <tr>
-          <th className="pb-1 font-normal">Contract called</th>
-          <th className="pb-1 pl-3 text-right font-normal">Tipped</th>
-          <th className="pb-1 pl-3 text-right font-normal">Tips, ETH</th>
-          {price === null ? null : <th className="pb-1 pl-3 text-right font-normal">Tips, USD</th>}
-          <th className="pb-1 pl-3 text-right font-normal">Share</th>
-        </tr>
-      </thead>
-      <tbody>
-        {contracts.map((c) => (
-          <tr key={c.address ?? "create"} className="whitespace-nowrap border-t border-hairline">
-            <td className="num py-1">
-              {c.address === null ? (
-                <span className="text-ink-2">contract creations</span>
-              ) : explorerUrl ? (
-                <a className="text-accent underline-offset-2 hover:underline" href={`${explorerUrl}/address/${c.address}`} target="_blank" rel="noreferrer">
-                  {shortAddress(c.address)}
-                </a>
-              ) : (
-                shortAddress(c.address)
-              )}
-            </td>
-            <td className="num py-1 pl-3 text-right text-ink-2">
-              {formatInteger(c.tipped)} of {formatInteger(c.txs)}
-            </td>
-            <td className="num py-1 pl-3 text-right text-ink">{formatEth(c.tipsWei, { unit: false })}</td>
-            {price === null ? null : <td className="num py-1 pl-3 text-right text-ink-2">{formatUsd(weiToEthNumber(c.tipsWei) * price)}</td>}
-            <td className="num py-1 pl-3 text-right text-ink-2">{shareOf(c.tipsWei, total.tipsWei)}</td>
+    <div className="overflow-x-auto">
+      <table className="mt-4 w-full text-xs sm:text-sm">
+        <caption className="pb-1 text-left text-xs text-ink-3">Where the tips went</caption>
+        <thead className="text-left text-xs text-ink-3">
+          <tr>
+            <th className="pb-1 font-normal">Contract called</th>
+            <th className="pb-1 pl-3 text-right font-normal">Tipped</th>
+            <th className="pb-1 pl-3 text-right font-normal">Tips, ETH</th>
+            {price === null ? null : <th className="hidden pb-1 pl-3 text-right font-normal sm:table-cell">Tips, USD</th>}
+            <th className="pb-1 pl-3 text-right font-normal">Share</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {contracts.map((c) => (
+            <tr key={c.address ?? "create"} className="whitespace-nowrap border-t border-hairline">
+              <td className="num py-1">
+                {c.address === null ? (
+                  <span className="text-ink-2">contract creations</span>
+                ) : explorerUrl ? (
+                  <a className="text-accent underline-offset-2 hover:underline" href={`${explorerUrl}/address/${c.address}`} target="_blank" rel="noreferrer">
+                    {shortAddress(c.address)}
+                  </a>
+                ) : (
+                  shortAddress(c.address)
+                )}
+              </td>
+              <td className="num py-1 pl-3 text-right text-ink-2">
+                {formatInteger(c.tipped)}
+                <span className="hidden sm:inline"> of {formatInteger(c.txs)}</span>
+              </td>
+              <td className="num py-1 pl-3 text-right text-ink">{formatEth(c.tipsWei, { unit: false })}</td>
+              {price === null ? null : <td className="num hidden py-1 pl-3 text-right text-ink-2 sm:table-cell">{formatUsd(weiToEthNumber(c.tipsWei) * price)}</td>}
+              <td className="num py-1 pl-3 text-right text-ink-2">{shareOf(c.tipsWei, total.tipsWei)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -153,7 +156,7 @@ export function PriorityFees({ snapshot, blocks }: { snapshot: LiveSnapshot | nu
       {off ? (
         <p className="mb-4 max-w-[65ch] text-sm text-ink-2">This chain does not collect tips now, so bidding above the base fee changes nothing.</p>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <BidLadder minute={minute} baseFee={snapshot.baseFee} />
           <Card>
             <div className="mb-3 grid grid-cols-2 gap-4 sm:grid-cols-3">

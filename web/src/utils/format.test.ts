@@ -224,7 +224,7 @@ describe("wei conversions", () => {
 
 describe("addresses and hashes", () => {
   it("shortens", () => {
-    expect(shortAddress("0x5a2B80a9aBcDeF0123456789abcdef0123459BE7")).toBe("0x5a2B80…9BE7");
+    expect(shortAddress("0x5a2B80a9aBcDeF0123456789abcdef0123459BE7")).toBe("0x5a2B…9BE7");
     expect(shortAddress("0xabc")).toBe("0xabc");
     expect(shortHash("0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef")).toBe(
       "0x12345678…cdef",

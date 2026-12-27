@@ -159,7 +159,7 @@ export function PgaHistory({
             <Totals series={series} ethUsd={ethUsd} nowMs={nowMs} tips={tips} />
             {note ? <p className="mt-3 max-w-[65ch] text-xs text-ink-3">{note}</p> : null}
             {tips ? (
-              <div className="mt-4 grid gap-4 lg:grid-cols-2">
+              <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
                 <Card>
                   <Label>Tips paid, ETH per {formatStep(series.step)}</Label>
                   <div className="mt-3">
@@ -180,7 +180,7 @@ export function PgaHistory({
               </div>
             ) : null}
             {tips && series.total ? (
-              <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+              <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
                 <BidLadder minute={series.total} baseFee={baseFee} window={seriesPhrase(series)} />
                 <Card>
                   <TopContracts contracts={series.topContracts} total={series.total} explorerUrl={explorerUrl} price={price} />

@@ -471,10 +471,10 @@ export function formatEth(wei: string | bigint, options: { unit?: boolean } = {}
   return sign + out + (options.unit === false ? "" : " ETH");
 }
 
-/** 0x5a2B80a9...9BE7 */
+/** 0x5a2B…9BE7 */
 export function shortAddress(address: string): string {
-  if (address.length <= 14) return address;
-  return `${address.slice(0, 8)}…${address.slice(-4)}`;
+  if (address.length <= 12) return address;
+  return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 
 export function shortHash(hash: string): string {

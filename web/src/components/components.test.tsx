@@ -112,7 +112,7 @@ describe("LiveHero", () => {
   it("shows the fee, multiplier, floor, stats and costs at fixed widths", () => {
     render(<LiveHeroView network="robinhood" snapshot={snapshot} values={null} blocks={[]} nowMs={Date.parse(snapshot.sampledAt)} status="open" />);
     const hero = screen.getByText("0.3997");
-    expect(screen.getByTestId("fee-gauge")).toHaveClass("max-w-[220px]", "sm:max-w-[280px]", "lg:max-w-none");
+    expect(screen.getByTestId("fee-gauge")).toHaveClass("w-full", "max-w-[400px]", "lg:max-w-none");
     expect(hero).toHaveClass("tabular-nums");
     expect(reservedWidth(hero)).toBe("6ch");
     expect(hero.nextSibling).toHaveTextContent("gwei");
