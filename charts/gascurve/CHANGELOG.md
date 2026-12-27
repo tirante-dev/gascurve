@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.7](https://github.com/tirante-dev/gascurve/compare/gascurve-chart-v0.7.6...gascurve-chart-v0.7.7) (2026-12-27)
+
+
+### Bug Fixes
+
+* **helm:** update chart app version to 1.11.1 ([#250](https://github.com/tirante-dev/gascurve/issues/250)) ([6ee646b](https://github.com/tirante-dev/gascurve/commit/6ee646bcb7e4163dada39ac218899c3c980923a4))
+
 ## [0.7.6](https://github.com/tirante-dev/gascurve/compare/gascurve-chart-v0.7.5...gascurve-chart-v0.7.6) (2026-12-23)
 
 
