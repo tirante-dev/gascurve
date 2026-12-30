@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.11.2](https://github.com/tirante-dev/gascurve/compare/v1.11.1...v1.11.2) (2026-12-30)
+
+
+### Dependencies
+
+* Bump the actions-minor-patch group with 2 updates ([#252](https://github.com/tirante-dev/gascurve/issues/252)) ([4978c0c](https://github.com/tirante-dev/gascurve/commit/4978c0c8270b06e221816a35a242e2ab73dd4123))
+* **deps-dev:** Bump minimatch from 11.0.18 to 11.0.31 in /web ([#254](https://github.com/tirante-dev/gascurve/issues/254)) ([d1c1ff9](https://github.com/tirante-dev/gascurve/commit/d1c1ff9d5a625752ab9df0981dab3bc7063df093))
+
 ## [1.11.1](https://github.com/tirante-dev/gascurve/compare/v1.11.0...v1.11.1) (2026-12-27)
 
 
